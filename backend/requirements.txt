@@ -1,0 +1,41 @@
+# Tous les modules Python du projet (Django, API, base de données, tests).
+# Installer : pip install -r requirements.txt   (Python 3.13)
+# Fichier produit depuis uv.lock. Pour le refaire après un ajout de module :
+# uv export --all-groups --no-hashes --no-annotate --no-header -o requirements.txt
+argon2-cffi==25.1.0
+argon2-cffi-bindings==26.2.0
+asgiref==3.14.0
+attrs==26.1.0
+cffi==2.1.1
+colorama==0.4.6 ; sys_platform == 'win32'
+cryptography==51.0.1
+django==5.2.20
+django-environ==0.14.0
+djangorestframework==3.18.3
+djangorestframework-simplejwt==5.5.1
+drf-spectacular==0.30.0
+execnet==2.1.2
+inflection==0.6.1
+iniconfig==2.3.1
+jsonschema==4.26.0
+jsonschema-specifications==2025.9.1
+mutagen==1.48.1
+packaging==26.4
+pillow==13.0.0
+pluggy==1.7.0
+psycopg==3.3.11
+psycopg-binary==3.3.11 ; implementation_name != 'pypy'
+pycparser==3.12 ; implementation_name != 'PyPy'
+pygments==2.21.1
+pyjwt==2.15.1
+pypdf==7.4.2
+pytest==9.2.0
+pytest-django==4.14.0
+pytest-xdist==3.9.0
+pyyaml==6.0.5
+referencing==0.37.0
+rpds-py==2026.12.2
+ruff==0.17.8
+sqlparse==0.6.1
+tzdata==2026.6 ; sys_platform == 'win32'
+uritemplate==4.2.0

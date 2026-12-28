@@ -15,6 +15,16 @@ uv run python manage.py createsuperuser
 uv run python manage.py runserver
 ```
 
+Sans uv, avec pip seulement :
+
+```powershell
+python -m venv .venv
+.venv\Scripts\python -m pip install -r requirements.txt
+Copy-Item .env.example .env
+.venv\Scripts\python manage.py migrate
+.venv\Scripts\python manage.py runserver
+```
+
 - Documentation interactive de l'API : http://localhost:8000/api/v1/docs/
 - Administration : http://localhost:8000/admin/
 
