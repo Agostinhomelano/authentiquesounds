@@ -14,6 +14,11 @@ Ce fichier fait foi. Toute nouvelle décision s'ajoute ici avec sa date.
 | D6 | Les maquettes sont validées | 28/12/2026 | Référence pour la phase Flutter |
 | D7 | Publication automatique après contrôles techniques | Brief | Aucune validation humaine systématique |
 | D8 | Infrastructure locale et Cloud | Brief | Voir le dossier d'architecture |
+| D9 | Un chant peut n'avoir que ses paroles, et les paroles se lisent seules | 28/12/2026 | Troisième type de ressource, `LYRICS`, stocké en texte et sans fichier |
+
+### Paroles
+
+Les paroles appartiennent à une version du chant, pas à une voix : elles sont communes à tous les pupitres. Elles suivent le même parcours qu'un audio ou une partition (contributeur, statut, signalement). Comme c'est du texte, elles sont synchronisées avec la fiche du chant et restent lisibles hors ligne sans téléchargement.
 
 ### Envoi des e-mails
 

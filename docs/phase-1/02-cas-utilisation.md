@@ -15,6 +15,7 @@ flowchart LR
         U1(Rechercher et parcourir)
         U2(Écouter une voix)
         U3(Lire une partition)
+        U15(Lire les paroles)
         U4(Créer un compte)
         U5(Télécharger pour le hors ligne)
         U6(Gérer favoris et playlists)
@@ -28,7 +29,7 @@ flowchart LR
         U14(Suivre journaux et serveurs)
     end
 
-    V --- U1 & U2 & U3 & U4
+    V --- U1 & U2 & U3 & U15 & U4
     C --- U5 & U6 & U7
     D --- U8 & U9 & U10
     A --- U11 & U12 & U13 & U14
@@ -107,6 +108,20 @@ flowchart LR
 2. L'utilisateur zoome, change de page, ajuste à la largeur ou passe en plein écran.
 3. L'audio associé reste contrôlable en bas de l'écran.
 
+## CU-04b Lire les paroles
+
+**Acteur :** visiteur. **Écran :** 10b.
+
+1. L'utilisateur ouvre les paroles depuis la fiche du chant, le lecteur audio ou la partition.
+2. Les couplets et le refrain s'affichent en grand. La taille du texte est réglable.
+3. Si un audio est en cours, il continue.
+
+**Autres cas**
+
+- Chant sans audio ni partition : les paroles s'ouvrent directement.
+- Chant sans paroles : l'onglet n'apparaît pas.
+- Hors ligne : les paroles d'un chant déjà synchronisé restent lisibles.
+
 ## CU-05 Télécharger et utiliser hors ligne
 
 **Acteur :** choriste. **Écran :** 14.
@@ -123,12 +138,12 @@ flowchart LR
 
 ## CU-06 Publier une ressource
 
-**Acteur :** dirigeant. **Écrans :** 19 à 27.
+**Acteur :** dirigeant. **Écrans :** 19 à 27, 22b.
 
 1. Il choisit une œuvre existante ou en crée une.
 2. Il choisit la version, puis la voix ou « Complet ».
-3. Il ajoute une partition, un audio ou les deux.
-4. Le serveur contrôle le fichier, calcule son empreinte et cherche les correspondances.
+3. Il ajoute une partition, un audio, des paroles ou plusieurs à la fois. Pour des paroles seules, il ne choisit pas de voix.
+4. Le serveur contrôle le fichier ou le texte, calcule son empreinte et cherche les correspondances.
 5. Sans doute, la ressource passe à « Publié ».
 
 **Autres cas**

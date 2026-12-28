@@ -13,7 +13,6 @@ classDiagram
         +string title_normalized
         +string author
         +string composer
-        +string lyrics
         +WorkStatus status
     }
     class WorkAlias {
@@ -39,6 +38,8 @@ classDiagram
         +UUID id
         +Kind kind
         +Scope scope
+        +string text
+        +string language
         +ResourceStatus status
         +UUID sync_group_id
         +datetime published_at
@@ -62,12 +63,12 @@ classDiagram
     Work "1" *-- "1..*" WorkVersion
     WorkVersion "1" *-- "*" Resource
     VoicePart "0..1" --> "*" Resource
-    Resource "1" *-- "1..*" ResourceFile
+    Resource "1" *-- "*" ResourceFile
     MediaFile "1" --> "*" ResourceFile
     MediaFile "1" *-- "*" MediaRendition
 ```
 
-Règles : `kind` vaut SCORE ou AUDIO. `scope` vaut FULL (aucune voix) ou PART (une voix obligatoire). `sha256` est unique dans `MediaFile`.
+Règles : `kind` vaut SCORE, AUDIO ou LYRICS. Des paroles (LYRICS) ont un texte, `scope` FULL et aucun fichier. Une partition ou un audio a au moins un fichier et aucun texte. `scope` vaut FULL (aucune voix) ou PART (une voix obligatoire). `sha256` est unique dans `MediaFile`.
 
 ## 2. Classes : comptes et organisation
 
