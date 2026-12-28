@@ -41,9 +41,27 @@ class FlockSerializer(CleanModelSerializer):
 
 
 class CommunitySerializer(CleanModelSerializer):
+    """Donner une bergerie suffit : son district suit."""
+
     class Meta:
         model = Community
         fields = ["id", "name", "district", "flock", "is_archived"]
+        extra_kwargs = {"district": {"required": False}}
+
+    def validate(self, attrs):
+        flock = attrs.get("flock")
+        if "district" not in attrs:
+            if flock:
+                attrs["district"] = flock.district
+            elif self.instance is None:
+                raise serializers.ValidationError(
+                    {"district": "Choisis un district ou une bergerie."}
+                )
+        elif "flock" not in attrs and self.instance and self.instance.flock:
+            # Changer de district fait quitter la bergerie de l'ancien.
+            if self.instance.flock.district_id != attrs["district"].pk:
+                attrs["flock"] = None
+        return super().validate(attrs)
 
 
 class MinistrySerializer(CleanModelSerializer):

@@ -118,3 +118,17 @@ class TestDjangoAdmin:
         assert client.get("/admin/accounts/user/add/").status_code == 403
         assert client.post(f"/admin/accounts/user/{admin.pk}/delete/").status_code == 403
         assert User.objects.count() == 1
+
+
+def test_profile_gives_the_ids_needed_to_edit_it(make_user, as_user, church):
+    place = as_user(make_user("a@exemple.cd")).get(ME).data["community"]
+    assert place["id"] == str(church["community"].id)
+    assert place["flock_id"] == str(church["flock"].id)
+    assert place["district_id"] == str(church["ngafula"].id)
+    assert place["field_id"] == str(church["field"].id)
+
+
+def test_profile_works_without_community(make_user, as_user):
+    client = as_user(make_user("a@exemple.cd", community=None))
+    assert client.get(ME).data["community"] is None
+    assert client.patch(ME, {"phone": "0810 555 014"}).data["phone"] == "+243810555014"

@@ -64,10 +64,16 @@ class CommunityDetailSerializer(serializers.ModelSerializer):
     district = serializers.CharField(source="district.name")
     field = serializers.CharField(source="district.field.name")
     flock = serializers.CharField(source="flock.name", default=None)
+    # Identifiants : l'application s'en sert pour préremplir « Modifier mon compte ».
+    flock_id = serializers.UUIDField(default=None)
+    district_id = serializers.UUIDField()
+    field_id = serializers.UUIDField(source="district.field_id")
 
     class Meta:
         model = Community
-        fields = ["id", "name", "flock", "district", "field"]
+        fields = [
+            "id", "name", "flock", "flock_id", "district", "district_id", "field", "field_id",
+        ]  # fmt: skip
 
 
 class MinistryDetailSerializer(serializers.ModelSerializer):

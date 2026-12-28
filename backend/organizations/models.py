@@ -1,5 +1,5 @@
 from django.core.exceptions import ValidationError
-from django.db import models
+from django.db import models, transaction
 from django.db.models.functions import Lower
 
 from common.models import SyncedModel
@@ -62,15 +62,37 @@ class Flock(Structure):
             )
         ]
 
+    def _left_behind(self):
+        return self.communities.exclude(district_id=self.district_id)
+
     def clean(self):
         super().clean()
-        if self.communities.exclude(district_id=self.district_id).exists():
-            raise ValidationError(
-                {"district": "Des communautés de cette bergerie sont dans un autre district."}
+        taken = {
+            name.lower()
+            for name in Community.objects.filter(district_id=self.district_id).values_list(
+                "name", flat=True
             )
+        }
+        if twins := [c.name for c in self._left_behind() if c.name.lower() in taken]:
+            raise ValidationError(
+                {"district": f"Ce district a déjà une communauté nommée : {', '.join(twins)}."}
+            )
+
+    @transaction.atomic
+    def save(self, *args, **kwargs):
+        """Une bergerie qui change de district emmène ses communautés."""
+        super().save(*args, **kwargs)
+        for community in self._left_behind():
+            community.district_id = self.district_id
+            community.save()
 
 
 class Community(Structure):
+    """Rattachée à une bergerie, ou directement au district quand il n'y en a pas.
+
+    `district` est toujours rempli ; avec une bergerie, c'est forcément le sien.
+    """
+
     district = models.ForeignKey(District, models.PROTECT, related_name="communities")
     flock = models.ForeignKey(
         Flock,
