@@ -30,7 +30,9 @@ class ContributionView(generics.ListAPIView):
     def get_queryset(self):
         return (
             Contribution.objects.filter(author=self.request.user)
-            .select_related("resource__version__work", "resource__voice", "resource__contributor")
+            .select_related(
+                "resource__version__work", "resource__voice__parent", "resource__contributor"
+            )
             .select_related("resource__community", "resource__district", "resource__ministry")
             .prefetch_related("resource__files__media")
             .order_by("-created_at")
@@ -146,7 +148,14 @@ class DuplicateListView(generics.ListAPIView):
 
     def get_queryset(self):
         queryset = DuplicateCandidate.objects.select_related("matched_work")
-        people = ("version__work", "voice", "contributor", "community", "district", "ministry")
+        people = (
+            "version__work",
+            "voice__parent",
+            "contributor",
+            "community",
+            "district",
+            "ministry",
+        )
         for side in ("resource", "matched_resource"):
             queryset = queryset.select_related(*(f"{side}__{name}" for name in people))
             queryset = queryset.prefetch_related(f"{side}__files__media")

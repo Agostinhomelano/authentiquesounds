@@ -2,7 +2,7 @@ from django.contrib import admin
 
 from common.text import normalize
 
-from .models import Category, Resource, Work, WorkAlias, WorkVersion
+from .models import Category, Resource, VoicePart, Work, WorkAlias, WorkVersion
 
 
 class NoDelete:
@@ -29,6 +29,17 @@ class AliasInline(admin.TabularInline):
 class VersionInline(NoDelete, admin.TabularInline):
     model = WorkVersion
     extra = 0
+
+
+@admin.register(VoicePart)
+class VoicePartAdmin(NoDelete, admin.ModelAdmin):
+    list_display = ["label", "code", "parent", "position"]
+    list_select_related = ["parent"]
+
+    def formfield_for_foreignkey(self, db_field, request, **kwargs):
+        if db_field.name == "parent":
+            kwargs["queryset"] = VoicePart.objects.filter(parent=None)
+        return super().formfield_for_foreignkey(db_field, request, **kwargs)
 
 
 @admin.register(Work)

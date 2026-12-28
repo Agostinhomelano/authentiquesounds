@@ -13,10 +13,14 @@ class CategorySerializer(CleanModelSerializer):
         fields = ["id", "label", "position", "is_hidden"]
 
 
-class VoicePartSerializer(serializers.ModelSerializer):
+class VoicePartSerializer(CleanModelSerializer):
+    parent = serializers.SlugRelatedField(
+        "code", queryset=VoicePart.objects.all(), allow_null=True, required=False
+    )
+
     class Meta:
         model = VoicePart
-        fields = ["id", "code", "label", "position"]
+        fields = ["id", "code", "label", "position", "parent"]
 
 
 class ResourceFileSerializer(serializers.ModelSerializer):
@@ -37,13 +41,19 @@ class ResourceFileSerializer(serializers.ModelSerializer):
 
 class ResourceSerializer(serializers.ModelSerializer):
     voice = serializers.CharField(source="voice.code", default=None, allow_null=True)
+    voice_label = serializers.CharField(source="voice.label", default=None, allow_null=True)
+    voice_family = serializers.CharField(source="voice.family", default=None, allow_null=True)
+    voice_position = serializers.IntegerField(
+        source="voice.position", default=None, allow_null=True
+    )
     files = ResourceFileSerializer(many=True)
     contributor = serializers.SerializerMethodField()
 
     class Meta:
         model = Resource
         fields = [
-            "id", "version", "kind", "scope", "voice", "label", "performers", "text", "language",
+            "id", "version", "kind", "scope", "voice", "voice_label", "voice_family",
+            "voice_position", "label", "performers", "text", "language",
             "sync_group_id", "status", "published_at", "files", "contributor", "row_version",
         ]  # fmt: skip
 
@@ -106,6 +116,10 @@ class WorkSerializer(serializers.ModelSerializer):
         return any(r.kind == Kind.LYRICS for r in self._published(work))
 
 
+class ChangesQuerySerializer(serializers.Serializer):
+    since = serializers.IntegerField(min_value=0, max_value=2**63 - 1, default=0)
+
+
 class VersionSerializer(serializers.ModelSerializer):
     resources = ResourceSerializer(source="published", many=True)
 
@@ -124,3 +138,11 @@ class WorkDetailSerializer(WorkSerializer):
     @extend_schema_field(VersionSerializer(many=True))
     def get_versions(self, work):
         return VersionSerializer([v for v in work.versions.all() if v.published], many=True).data
+
+
+class ChangesSerializer(serializers.Serializer):
+    seq = serializers.IntegerField(help_text="À garder, et à renvoyer dans `since`.")
+    more = serializers.BooleanField(help_text="Il en reste : redemander avec le nouveau `seq`.")
+    reset = serializers.BooleanField(help_text="Numéro inconnu : vider le catalogue du téléphone.")
+    works = WorkDetailSerializer(many=True)
+    removed = serializers.ListField(child=serializers.UUIDField())

@@ -74,7 +74,9 @@ Préfixe : `/api/v1/`
 | POST `users/{id}/role/` | administrateur | Change un rôle, motif obligatoire |
 | GET `fields/`, `districts/`, `flocks/`, `communities/`, `ministries/` | tous | Listes de l'inscription |
 | POST, PATCH sur ces listes | administrateur | Crée, modifie, archive |
+| POST `voices/`, PATCH `voices/{id}/` | administrateur | Ajoute ou renomme une voix. `parent` = code de la voix principale (`S` pour Soprano 3) |
 | GET `works/`, `works/{id}/`, `voices/`, `categories/` | tous | Recherche, fiche d'un chant, listes |
+| GET `works/changes/?since=N` | tous | Chants changés ou retirés après le numéro N, par 100 |
 | GET `resources/{id}/files/{page}/` | tous | Écouter ou lire en ligne |
 | GET `resources/{id}/files/{page}/download/` | membre | Télécharger |
 | GET, POST `contributions/` | dirigeant | Ses publications, en envoyer une |
@@ -84,6 +86,10 @@ Préfixe : `/api/v1/`
 | POST `resources/{id}/status/` | administrateur | Masquer, archiver, republier, motif obligatoire |
 | GET `reports/`, POST `reports/{id}/resolve/` | administrateur | Signalements |
 | GET `duplicates/`, POST `duplicates/{id}/decide/` ou `undo/` | administrateur | Doublons, annulables 30 jours |
+
+### Suivre les changements
+
+Le téléphone garde `seq` et le renvoie dans `since`. Tant que `more` est vrai, il redemande. `removed` liste les chants à retirer, et `reset` lui demande de vider son catalogue avant d'appliquer la réponse. Les numéros sont donnés par `library/changes.py` à chaque enregistrement : une modification faite avec `QuerySet.update()` ou en SQL n'est pas vue, il faut alors appeler `mark()`.
 
 ### Publier
 

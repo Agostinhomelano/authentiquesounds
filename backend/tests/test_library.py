@@ -274,8 +274,50 @@ class TestReading:
         assert r["Content-Disposition"] == 'attachment; filename="grace-infinie-alto.wav"'
         r.close()
 
+    def test_divided_voices(self, send, song, api, admin, leader, as_user):
+        sent = send(samples.wav(level=5), kind="AUDIO", work=song["work"], voice="S1")
+        assert sent.status_code == 201, sent.data
+        send(samples.wav(level=6), kind="AUDIO", title="Autre chant", voice="S2")
+        work = api.get(f"{API}works/{song['work']}/").data
+        assert work["audio"] == ["S1", "A"]
+        first = work["versions"][0]["resources"][0]
+        shown = {k: v for k, v in first.items() if k.startswith("voice")}
+        assert shown == {
+            "voice": "S1",
+            "voice_label": "Soprano 1",
+            "voice_family": "S",
+            "voice_position": 11,
+        }
+
+        def count(voice):
+            return api.get(f"{API}works/?kind=AUDIO&voice={voice}").data["count"]
+
+        # Soprano trouve ses divisions, l'inverse non.
+        assert [count(v) for v in ("S", "S1", "S2", "A", "A1")] == [2, 1, 1, 1, 0]
+
+    def test_administrator_adds_a_voice(self, api, admin, leader, as_user):
+        url = f"{API}voices/"
+        new = {"code": "S3", "label": "Soprano 3", "position": 13, "parent": "S"}
+        assert as_user(leader).post(url, new).status_code == 403
+        r = admin.post(url, new)
+        assert r.status_code == 201, r.data
+        assert admin.patch(f"{url}{r.data['id']}/", {"label": "Mezzo"}).status_code == 200
+        for bad in (
+            {"code": "S3"},
+            {"code": "s 4"},
+            {"code": "FULL"},
+            {"label": "soprano 1"},
+            {"parent": "S1"},
+        ):
+            data = {"code": "X", "label": "Autre", "position": 50, **bad}
+            assert admin.post(url, data).status_code == 400, bad
+        main = VoicePart.objects.get(code="S")
+        assert admin.patch(f"{url}{main.pk}/", {"parent": "A"}).status_code == 400
+
     def test_voices_and_categories(self, api, admin):
-        assert [v["code"] for v in api.get(f"{API}voices/").data] == ["S", "A", "T", "B"]
+        assert [v["code"] for v in api.get(f"{API}voices/").data] == [
+            "S", "S1", "S2", "A", "A1", "A2", "T", "T1", "T2", "B", "B1", "B2",
+        ]  # fmt: skip
         category = Category.objects.get(label="Noël")
         assert api.patch(f"{API}categories/{category.pk}/", {}).status_code == 401
         r = admin.patch(f"{API}categories/{category.pk}/", {"is_hidden": True})

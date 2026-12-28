@@ -15,6 +15,7 @@ Ce fichier fait foi. Toute nouvelle décision s'ajoute ici avec sa date.
 | D7 | Publication automatique après contrôles techniques | Brief | Aucune validation humaine systématique |
 | D8 | Infrastructure locale et Cloud | Brief | Voir le dossier d'architecture |
 | D9 | Un chant peut n'avoir que ses paroles, et les paroles se lisent seules | 28/12/2026 | Troisième type de ressource, `LYRICS`, stocké en texte et sans fichier |
+| D10 | Les voix peuvent être divisées : Soprano 1, Soprano 2, et de même pour les autres | 28/12/2026 | Chaque division est rattachée à sa voix principale. L'administrateur peut en ajouter |
 
 ### Paroles
 

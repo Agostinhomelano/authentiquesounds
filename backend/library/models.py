@@ -1,4 +1,6 @@
 from django.conf import settings
+from django.core.exceptions import ValidationError
+from django.core.validators import RegexValidator
 from django.db import models
 from django.db.models import Exists, OuterRef, Q
 from django.db.models.functions import Lower
@@ -29,14 +31,52 @@ class Category(SyncedModel):
 
 
 class VoicePart(SyncedModel):
-    code = models.CharField(max_length=4, unique=True)
+    """Une voix du chœur, ou une division : Soprano 1 est rattachée à Soprano."""
+
+    code = models.CharField(
+        max_length=4,
+        unique=True,
+        validators=[RegexValidator(r"^[A-Z0-9]+$", "Lettres majuscules et chiffres seulement.")],
+        help_text="Court et unique, par exemple S1.",
+    )
     label = models.CharField("nom", max_length=40)
-    position = models.PositiveSmallIntegerField("ordre", default=0)
+    position = models.PositiveSmallIntegerField(
+        "ordre", default=0, help_text="Soprano 10, Alto 20, Ténor 30, Basse 40."
+    )
+    parent = models.ForeignKey(
+        "self",
+        models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="divisions",
+        verbose_name="division de",
+        help_text="Vide pour une voix à part entière.",
+    )
 
     class Meta:
         verbose_name = "voix"
         verbose_name_plural = "voix"
-        ordering = ["position"]
+        ordering = ["position", "code"]
+        constraints = [
+            models.UniqueConstraint(
+                Lower("label"),
+                name="voice_label_unique",
+                violation_error_message="Cette voix existe déjà.",
+            )
+        ]
+
+    @property
+    def family(self):
+        """Code de la voix principale : S pour S1."""
+        return self.parent.code if self.parent else self.code
+
+    def clean(self):
+        if self.code == "FULL":
+            raise ValidationError({"code": "Ce code désigne déjà le chœur complet."})
+        if self.parent and (
+            self.parent_id == self.pk or self.parent.parent_id or self.divisions.exists()
+        ):
+            raise ValidationError({"parent": "Choisis une voix principale, sans autre niveau."})
 
     def __str__(self):
         return self.label
@@ -256,3 +296,26 @@ class ResourceFile(SyncedModel):
 
     def __str__(self):
         return f"{self.resource} p. {self.page_no}"
+
+
+class CatalogueState(models.Model):
+    """Une seule ligne : le dernier numéro de changement donné."""
+
+    id = models.PositiveSmallIntegerField(primary_key=True, default=1)
+    seq = models.PositiveBigIntegerField(default=0)
+
+    def __str__(self):
+        return f"Changement {self.seq}"
+
+
+class WorkChange(models.Model):
+    """Dernier changement de chaque chant. Le téléphone demande « après le numéro N ».
+
+    Sans clé étrangère : la ligne survit au chant, pour annoncer son retrait.
+    """
+
+    work_id = models.UUIDField(primary_key=True)
+    seq = models.PositiveBigIntegerField(unique=True)
+
+    def __str__(self):
+        return f"{self.seq} · {self.work_id}"
