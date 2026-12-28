@@ -1,7 +1,9 @@
 import 'package:authentic_sounds/app.dart';
+import 'package:authentic_sounds/features/downloads/downloads.dart';
 import 'package:authentic_sounds/features/library/models.dart';
 import 'package:authentic_sounds/features/library/song_page.dart';
 import 'package:authentic_sounds/features/player/player.dart';
+import 'package:authentic_sounds/features/player/player_page.dart';
 import 'package:authentic_sounds/features/player/sound.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -38,10 +40,16 @@ void main() {
       await settle();
     }
 
+    var kept = <String, Uri>{};
+
     setUp(() {
+      kept = {};
       sound = FakeSound();
       box = ProviderContainer.test(
-        overrides: [soundProvider.overrideWithValue(sound)],
+        overrides: [
+          soundProvider.overrideWithValue(sound),
+          keptAudioProvider.overrideWithValue((id) async => kept[id]),
+        ],
       );
       box.listen(playerProvider, (_, _) {});
       player = box.read(playerProvider.notifier);
@@ -122,6 +130,76 @@ void main() {
       expect(now().playing, isTrue);
     });
 
+    test('le fichier du téléphone passe avant Internet', () async {
+      kept['sop'] = Uri.file('/garde/sop');
+      sound.brokenScheme = 'http'; // mode avion
+      await open('S');
+      expect(sound.loaded, [('/garde/sop', Duration.zero)]);
+      expect(now().playing, isTrue);
+      // Cette voix n'est pas gardée : elle a besoin d'Internet.
+      await player.chooseVoice('A');
+      await settle();
+      expect(sound.loaded.last.$1, file('alto'));
+      expect(now().failed, isTrue);
+      await player.chooseVoice('S');
+      await settle();
+      expect(now().playing, isTrue);
+    });
+
+    test('fichier gardé illisible : Internet prend le relais', () async {
+      kept['sop'] = Uri.file('/garde/sop');
+      sound.brokenScheme = 'file';
+      await open('S');
+      expect(sound.loaded.map((l) => l.$1), ['/garde/sop', file('sop')]);
+      expect(now().failed, isFalse);
+      expect(now().playing, isTrue);
+    });
+
+    test(
+      'fichier effacé pendant l’écoute : Internet, au même endroit',
+      () async {
+        kept['sop'] = Uri.file('/garde/sop');
+        await open('S');
+        sound.advanceTo(const Duration(seconds: 50));
+        sound.cut();
+        await settle();
+        expect(sound.loaded.last, (file('sop'), const Duration(seconds: 50)));
+        expect(now().playing, isTrue);
+        // Internet coupe aussi : on s'arrête là, sans aller-retour sans fin.
+        sound.cut();
+        await settle();
+        expect(sound.loaded, hasLength(2));
+        expect(now().failed, isTrue);
+        await player.retry();
+        await settle();
+        expect(now().playing, isTrue);
+      },
+    );
+
+    test('en pause, un changement de source ne lance pas le son', () async {
+      await open('S');
+      await player.toggle();
+      await settle();
+      kept['sop'] = Uri.file('/garde/sop');
+      sound.cut();
+      await settle();
+      expect(sound.loaded.last.$1, '/garde/sop');
+      expect(now().playing, isFalse);
+      expect(now().failed, isFalse);
+    });
+
+    test('déconnexion : seul un fichier gardé s’arrête', () async {
+      await open('S');
+      await player.closeKept();
+      expect(now().playing, isTrue);
+      kept['alto'] = Uri.file('/garde/alto');
+      await player.chooseVoice('A');
+      await settle();
+      await player.closeKept();
+      expect(box.read(playerProvider), null);
+      expect(sound.playing, isFalse);
+    });
+
     test('deux voix touchées vite : seule la dernière joue', () async {
       sound.slow = true;
       final first = player.open(work, version, version.find('AUDIO', 'S')!);
@@ -142,8 +220,7 @@ void main() {
   testWidgets('de la fiche au lecteur, puis au petit lecteur', (tester) async {
     final sound = FakeSound();
     final fake = FakeServer({
-      'GET works/': (_) => (200, page([song()])),
-      'GET works/w1/': (_) => (200, json),
+      'GET works/changes/': (_) => (200, changes([json])),
       'GET categories/': (_) => (200, <Object>[]),
     });
     await startApp(
@@ -195,8 +272,7 @@ void main() {
       tester.platformDispatcher.textScaleFactorTestValue = scale;
       addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
       final fake = FakeServer({
-        'GET works/': (_) => (200, page([song()])),
-        'GET works/w1/': (_) => (200, json),
+        'GET works/changes/': (_) => (200, changes([json])),
         'GET categories/': (_) => (200, <Object>[]),
       });
       final sound = FakeSound();
@@ -226,9 +302,8 @@ void main() {
     tester,
   ) async {
     final server = FakeServer({
-      'GET works/': (_) => (200, page([json])),
+      'GET works/changes/': (_) => (200, changes([json])),
       'GET categories/': (_) => (200, <Object>[]),
-      'GET works/w1/': (_) => (200, json),
     });
     await startApp(tester, server, MemoryStore({'intro_seen': '1'}));
     final router = GoRouter.of(tester.element(find.byType(Scaffold).first));
@@ -255,6 +330,41 @@ void main() {
     await open('/song/w1');
     expect(stacked(), 2);
     expect(find.byType(SongPage), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('voix divisées : fiche et lecteur sur un petit téléphone', (
+    tester,
+  ) async {
+    final divided = song(
+      resources: [
+        for (final code in ['S1', 'S2', 'A'])
+          resource(code, 'AUDIO', voice: code),
+      ],
+    );
+    final sound = FakeSound();
+    await startApp(
+      tester,
+      FakeServer({
+        'GET works/changes/': (_) => (200, changes([divided])),
+        'GET categories/': (_) => (200, <Object>[]),
+      }),
+      MemoryStore({'intro_seen': '1'}),
+      sound: sound,
+    );
+    await tester.tap(find.text('Grâce infinie'));
+    await tester.pumpAndSettle();
+    expect(find.text('Soprano'), findsNothing);
+    await tester.tap(find.byTooltip('Écouter Soprano 1'));
+    await tester.pumpAndSettle();
+    if (find.byType(PlayerPage).evaluate().isEmpty) {
+      GoRouter.of(tester.element(find.byType(Scaffold).first)).push('/player');
+      await tester.pumpAndSettle();
+    }
+    expect(find.text('Soprano 1 · Arrangement original'), findsWidgets);
+    await tester.tap(find.text('Soprano 2').last);
+    await tester.pumpAndSettle();
+    expect(sound.loaded.last.$1, file('S2'));
     expect(tester.takeException(), isNull);
   });
 }

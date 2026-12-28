@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/api.dart';
+import '../downloads/downloads.dart';
 import '../library/models.dart';
 import 'sound.dart';
 
@@ -32,7 +33,7 @@ class Playback {
   Duration get duration =>
       realDuration ?? Duration(milliseconds: audio.durationMs);
 
-  String get subtitle => '${voiceNames[audio.voice]} · ${version.label}';
+  String get subtitle => '${audio.part.name} · ${version.label}';
 
   Playback copy({
     bool? playing,
@@ -61,6 +62,13 @@ class PlayerController extends Notifier<Playback?> {
   int _load = 0;
   bool _ready = false;
 
+  /// Vrai si le son vient d'un fichier gardé sur le téléphone.
+  bool _kept = false;
+
+  /// Déjà passé d'une source à l'autre : une seule fois, pour ne pas tourner
+  /// en rond si les deux échouent.
+  bool _switched = false;
+
   /// Où reprendre après une coupure.
   Duration _resume = Duration.zero;
 
@@ -69,7 +77,10 @@ class PlayerController extends Notifier<Playback?> {
     _sound = ref.watch(soundProvider);
     final listeners = [
       _sound.states.listen(_onState),
-      _sound.errors.listen((_) => _fail()),
+      // Pendant un chargement, c'est lui qui annonce son échec.
+      _sound.errors.listen((_) {
+        if (_ready) unawaited(_switchSource());
+      }),
       _sound.durations.listen((duration) {
         if (_ready && duration != null) {
           state = state?.copy(realDuration: duration);
@@ -106,6 +117,27 @@ class PlayerController extends Notifier<Playback?> {
     state = state?.copy(playing: false, loading: false, failed: true);
   }
 
+  /// La lecture s'est coupée. Le réseau manque peut-être, mais le fichier est
+  /// arrivé entre-temps ; ou bien le fichier gardé a disparu.
+  Future<void> _switchSource() async {
+    final now = state;
+    final wasKept = _kept;
+    _fail();
+    if (now == null || _switched) return;
+    final load = _load;
+    if (!wasKept && await ref.read(keptAudioProvider)(now.audio.id) == null) {
+      return;
+    }
+    if (load != _load || !ref.mounted) return;
+    await _start(
+      Playback(now.work, now.version, now.audio),
+      _resume,
+      play: now.playing,
+      online: wasKept,
+      switched: true,
+    );
+  }
+
   /// Écoute une voix. Si elle est déjà dans le lecteur, elle continue.
   Future<void> open(WorkDetail work, Version version, Resource audio) async {
     final now = state;
@@ -135,21 +167,43 @@ class PlayerController extends Notifier<Playback?> {
     Playback next,
     Duration position, {
     required bool play,
+    bool online = false,
+    bool switched = false,
   }) async {
     final load = ++_load;
     _ready = false;
     _resume = position;
+    _switched = switched;
     state = next;
     try {
       await _sound.pause();
       if (load != _load) return;
-      await _sound.load(Uri.base.resolve('$apiUrl${next.audio.url}'), position);
+      _kept = !online && await _loadKept(next.audio, position, load);
       if (load != _load) return;
+      if (!_kept) {
+        await _sound.load(
+          Uri.base.resolve('$apiUrl${next.audio.url}'),
+          position,
+        );
+        if (load != _load) return;
+      }
       _ready = true;
       state = state?.copy(loading: false);
       if (play) unawaited(_play());
     } on Exception {
       if (load == _load) _fail();
+    }
+  }
+
+  /// Le fichier du téléphone d'abord : ni attente, ni forfait.
+  Future<bool> _loadKept(Resource audio, Duration position, int load) async {
+    final file = await ref.read(keptAudioProvider)(audio.id);
+    if (file == null || load != _load) return false;
+    try {
+      await _sound.load(file, position);
+      return true;
+    } on Exception {
+      return false;
     }
   }
 
@@ -200,6 +254,11 @@ class PlayerController extends Notifier<Playback?> {
 
   Future<void> forward() => seek(_sound.position + step);
   Future<void> back() => seek(_sound.position - step);
+
+  /// Compte fermé : ses fichiers ne servent plus avant la reconnexion.
+  Future<void> closeKept() async {
+    if (_kept && state != null) await close();
+  }
 
   Future<void> close() async {
     _load++;

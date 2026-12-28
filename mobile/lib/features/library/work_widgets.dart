@@ -2,10 +2,20 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../app.dart';
+import '../../core/api.dart';
 import '../../core/theme.dart';
 import '../../core/widgets.dart';
 import 'models.dart';
 import 'repository.dart';
+
+/// Tirer la page vers le bas. Sans réseau, on le dit et les chants restent là.
+Future<void> refreshSongs(BuildContext context, WidgetRef ref) async {
+  try {
+    await ref.read(catalogueProvider.notifier).refresh();
+  } on ApiException catch (error) {
+    if (context.mounted) showMessage(context, error.message);
+  }
+}
 
 class WorkRow extends StatelessWidget {
   const WorkRow(this.work, {super.key});

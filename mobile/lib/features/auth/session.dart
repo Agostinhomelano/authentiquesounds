@@ -93,6 +93,7 @@ class SessionController extends Notifier<Session> {
       _keep(await _api.get('me/') as Map<String, dynamic>);
 
   Future<void> _keep(Map<String, dynamic> json) async {
+    if (!ref.mounted) return;
     await _store.write(_memberKey, jsonEncode(json));
     if (!ref.mounted) return;
     state = Session(ready: true, member: Member(json), introSeen: true);

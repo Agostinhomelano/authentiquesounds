@@ -232,15 +232,32 @@ class _Voices extends StatelessWidget {
   };
 
   @override
-  Widget build(BuildContext context) => Row(
-    spacing: 6,
-    children: [
-      for (final MapEntry(key: code, value: name) in voiceNames.entries)
-        Expanded(child: _button(code, name)),
-    ],
-  );
+  Widget build(BuildContext context) {
+    final voices = now.version.voices;
+    // Cinq voix tiennent sur une ligne. Au-delà, quatre par ligne pour que
+    // « Soprano 1 » reste lisible.
+    final perLine = voices.length <= 5 ? 5 : 4;
+    return Column(
+      spacing: 6,
+      children: [
+        for (var from = 0; from < voices.length; from += perLine)
+          Row(
+            spacing: 6,
+            children: [
+              for (var i = from; i < from + perLine; i++)
+                Expanded(
+                  child: i < voices.length
+                      ? _button(voices[i])
+                      : const SizedBox(),
+                ),
+            ],
+          ),
+      ],
+    );
+  }
 
-  Widget _button(String code, String name) {
+  Widget _button(Voice voice) {
+    final Voice(:code, :name) = voice;
     final exists = now.version.find('AUDIO', code) != null;
     final on = code == now.audio.voice;
     final color = on
@@ -287,7 +304,8 @@ class _Voices extends StatelessWidget {
                         mainAxisAlignment: MainAxisAlignment.center,
                         spacing: 2,
                         children: [
-                          for (final width in _strings[code]!)
+                          for (final width
+                              in _strings[voice.family] ?? const [2.0])
                             Container(height: width, color: color),
                         ],
                       ),

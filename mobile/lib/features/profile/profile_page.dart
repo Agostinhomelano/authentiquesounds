@@ -82,6 +82,20 @@ class ProfilePage extends ConsumerWidget {
           onPressed: () => openPage(context, '/account'),
         ),
         const SizedBox(height: 10),
+        AppButton(
+          'Téléchargements',
+          icon: 'dl',
+          secondary: true,
+          onPressed: () => openPage(context, '/downloads'),
+        ),
+        const SizedBox(height: 10),
+        AppButton(
+          'Paramètres',
+          icon: 'gear',
+          secondary: true,
+          onPressed: () => openPage(context, '/settings'),
+        ),
+        const SizedBox(height: 10),
         if (member.isAdministrator) ...[
           AppButton(
             'Structures de l’Église',

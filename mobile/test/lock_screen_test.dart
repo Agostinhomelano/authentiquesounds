@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:audio_service/audio_service.dart';
+import 'package:authentic_sounds/features/downloads/downloads.dart';
 import 'package:authentic_sounds/features/library/models.dart';
 import 'package:authentic_sounds/features/player/lock_screen.dart';
 import 'package:authentic_sounds/features/player/player.dart';
@@ -29,12 +30,16 @@ void main() {
   PlaybackState shown() => screen.playbackState.value;
   Future<void> settle() => Future<void>.delayed(Duration.zero);
 
+  var kept = <String, Uri>{};
+
   setUp(() async {
+    kept = {};
     sound = FakeSound();
     screen = LockScreen();
     final box = ProviderContainer.test(
       overrides: [
         soundProvider.overrideWithValue(sound),
+        keptAudioProvider.overrideWithValue((id) async => kept[id]),
         lockScreenProvider.overrideWithValue(screen),
       ],
     );
@@ -82,6 +87,31 @@ void main() {
     await screen.rewind();
     expect(shown().updatePosition, const Duration(seconds: 50));
   });
+
+  test(
+    'écran verrouillé : le réseau coupe, le fichier gardé continue',
+    () async {
+      sound.advanceTo(const Duration(seconds: 90));
+      kept['sop'] = Uri.file('/garde/sop');
+      sound
+        ..brokenScheme = 'http'
+        ..cut();
+      await settle();
+      await settle();
+      expect(sound.loaded.last, ('/garde/sop', const Duration(seconds: 90)));
+      expect(shown().playing, isTrue);
+      expect(shown().processingState, AudioProcessingState.ready);
+      expect(shown().updatePosition, const Duration(seconds: 90));
+      await screen.pause();
+      await settle();
+      expect(shown().playing, isFalse);
+      await screen.play();
+      await screen.fastForward();
+      await settle();
+      expect(sound.position, const Duration(seconds: 100));
+      expect(shown().playing, isTrue);
+    },
+  );
 
   test('arrêter, ou balayer l’application, retire la notification', () async {
     await screen.onTaskRemoved();

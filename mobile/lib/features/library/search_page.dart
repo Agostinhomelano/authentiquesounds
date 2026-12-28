@@ -29,7 +29,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
     super.dispose();
   }
 
-  // On attend une petite pause dans la frappe avant d'interroger le serveur.
+  // On attend une petite pause dans la frappe avant de chercher.
   void _typed(String value) {
     _pause?.cancel();
     _pause = Timer(

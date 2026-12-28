@@ -27,7 +27,7 @@ class HomePage extends ConsumerWidget {
     final member = ref.watch(sessionProvider).member;
     return AppPage(
       wood: 300,
-      onRefresh: () => ref.refresh(workListProvider(_recent).future),
+      onRefresh: () => refreshSongs(context, ref),
       children: [
         const SizedBox(height: 20),
         Text(
@@ -142,13 +142,20 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
     return LoadMoreOnScroll(
       query,
       child: AppPage(
-        onRefresh: () {
-          ref.invalidate(categoriesProvider);
-          return ref.refresh(workListProvider(query).future);
-        },
+        onRefresh: () => refreshSongs(context, ref),
         children: [
           const SizedBox(height: 20),
-          Text('Bibliothèque', style: title(28)),
+          Row(
+            children: [
+              Expanded(child: Text('Bibliothèque', style: title(28))),
+              RoundButton(
+                'dl',
+                'Téléchargements',
+                () => openPage(context, '/downloads'),
+                background: AppColors.surfaceHigh,
+              ),
+            ],
+          ),
           const SizedBox(height: 18),
           ChoiceStrip([
             ChoiceButton(

@@ -1,9 +1,16 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:authentic_sounds/app.dart';
 import 'package:authentic_sounds/core/api.dart';
+import 'package:authentic_sounds/core/device.dart';
+import 'package:authentic_sounds/core/storage/database.dart';
+import 'package:authentic_sounds/features/downloads/downloads.dart';
 import 'package:authentic_sounds/features/player/sound.dart';
+import 'package:authentic_sounds/features/library/models.dart';
+import 'package:drift/drift.dart' show QueryExecutor, driftRuntimeOptions;
+import 'package:drift/native.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -26,6 +33,9 @@ class MemoryStore extends SecretStore {
 /// Faux son : garde les ordres reçus et répond comme le module audio.
 class FakeSound extends Sound {
   final loaded = <(String, Duration)>[];
+
+  /// Une adresse qui ne se charge pas, par exemple « file ».
+  String? brokenScheme;
   final _states = StreamController<SoundState>.broadcast();
   final _errors = StreamController<void>.broadcast(sync: true);
   final _positions = StreamController<Duration>.broadcast(sync: true);
@@ -67,7 +77,10 @@ class FakeSound extends Sound {
       waiting.add(turn);
       await turn.future;
     }
-    if (broken) throw Exception('réseau coupé');
+    if (broken || address.scheme == brokenScheme) {
+      cut(); // le vrai module prévient aussi par ce chemin
+      throw Exception('illisible');
+    }
     position = start;
     _ended = false;
   }
@@ -93,6 +106,81 @@ class FakeSound extends Sound {
   @override
   Future<void> dispose() async {}
 }
+
+class FakeDevice extends Device {
+  FakeDevice([this.directory]);
+
+  final Directory? directory;
+  final changes = StreamController<Network>();
+  int free = 1000000000;
+
+  @override
+  bool get canStore => directory != null;
+  @override
+  Stream<Network> get network => changes.stream;
+  @override
+  Future<int> freeSpace() async => free;
+  @override
+  Future<Directory> folder() async => directory!;
+}
+
+/// Fausse file : montre l'état voulu et retient les ordres reçus.
+class FakeDownloads extends DownloadsController {
+  FakeDownloads(this.first);
+
+  final DownloadQueue first;
+  final orders = <String>[];
+  String? refusal;
+
+  void show(DownloadQueue queue) => state = queue;
+
+  @override
+  DownloadQueue build() => first;
+  @override
+  Future<void> add(String work, Iterable<Resource> resources) async {
+    if (refusal case final message?) throw DownloadRefused(message);
+    orders.add('add ${resources.map((r) => r.id).join(',')}');
+  }
+
+  @override
+  Future<void> pause(String resource) async => orders.add('pause $resource');
+  @override
+  Future<void> resume(String resource) async => orders.add('resume $resource');
+  @override
+  Future<void> remove(String resource) async => orders.add('remove $resource');
+  @override
+  Future<void> removeAll() async => orders.add('removeAll');
+  @override
+  Future<void> setWifiOnly(bool value) async => show(
+    DownloadQueue(items: state.items, wifiOnly: value, limit: state.limit),
+  );
+  @override
+  Future<void> setLimit(int bytes) async => show(
+    DownloadQueue(items: state.items, wifiOnly: state.wifiOnly, limit: bytes),
+  );
+}
+
+Download download(
+  String resource,
+  DownloadStatus status, {
+  String work = 'w1',
+  int size = 4800000,
+  int? received,
+  String? problem,
+}) => Download(
+  DownloadRow(
+    resource: resource,
+    page: 1,
+    work: work,
+    url: '',
+    size: size,
+    sha256: 'x',
+    status: status.name,
+  ),
+  status,
+  received: received ?? (status == DownloadStatus.done ? size : 0),
+  problem: problem,
+);
 
 typedef Reply = (int status, Object? body);
 
@@ -155,6 +243,18 @@ Map<String, dynamic> resource(
   'kind': kind,
   'scope': voice == null ? 'FULL' : 'PART',
   'voice': voice,
+  'voice_label': const {
+    'S': 'Soprano',
+    'S1': 'Soprano 1',
+    'S2': 'Soprano 2',
+    'A': 'Alto',
+    'B': 'Basse',
+  }[voice],
+  'voice_family': voice?.substring(0, 1),
+  'voice_position': voice == null
+      ? null
+      : (' SATB'.indexOf(voice[0])) * 10 +
+            (int.tryParse(voice.substring(1)) ?? 0),
   'text': text,
   'language': text.isEmpty ? '' : 'Français',
   'sync_group_id': sync,
@@ -163,6 +263,9 @@ Map<String, dynamic> resource(
       ? <Object>[]
       : [
           {
+            'page_no': 1,
+            'size': 1000,
+            'sha256': 'x',
             'url': '/api/v1/resources/$id/files/1/',
             'duration_ms': kind == 'AUDIO' ? 252000 : null,
             'page_count': kind == 'SCORE' ? 3 : null,
@@ -190,6 +293,7 @@ Map<String, dynamic> song({
   'score': <String>[],
   'has_lyrics': true,
   'description': '',
+  'aliases': <String>[],
   'versions': [
     {
       'id': 'v1',
@@ -212,11 +316,19 @@ Map<String, dynamic> song({
   ],
 };
 
-Map<String, dynamic> page(List<Map<String, dynamic>> works, {String? next}) => {
-  'count': next == null ? works.length : works.length + 1,
-  'next': next,
-  'previous': null,
-  'results': works,
+/// Réponse de « works/changes/ ».
+Map<String, dynamic> changes(
+  List<Map<String, dynamic>> works, {
+  int seq = 1,
+  bool more = false,
+  bool reset = false,
+  List<String> removed = const [],
+}) => {
+  'seq': seq,
+  'more': more,
+  'reset': reset,
+  'works': works,
+  'removed': removed,
 };
 
 /// Taille d'un petit téléphone Android, le cas le plus serré.
@@ -226,7 +338,13 @@ Future<void> startApp(
   MemoryStore store, {
   Size size = const Size(360, 740),
   FakeSound? sound,
+  QueryExecutor? memory,
+  FakeDevice? device,
+  DownloadsController? downloads,
 }) async {
+  driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
+  final database = AppDatabase(memory ?? NativeDatabase.memory());
+  addTearDown(database.close);
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
@@ -235,6 +353,9 @@ Future<void> startApp(
       retry: (_, _) => null,
       overrides: [
         soundProvider.overrideWithValue(sound ?? FakeSound()),
+        deviceProvider.overrideWithValue(device ?? FakeDevice()),
+        if (downloads != null) downloadsProvider.overrideWith(() => downloads),
+        databaseProvider.overrideWithValue(database),
         secretStoreProvider.overrideWithValue(store),
         httpClientProvider.overrideWithValue(server.client),
       ],

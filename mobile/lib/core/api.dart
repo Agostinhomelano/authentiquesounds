@@ -148,6 +148,31 @@ class ApiClient {
   Future<dynamic> patch(String path, Map<String, dynamic> json) =>
       _send('PATCH', path, json: json);
 
+  /// Ouvre un fichier du serveur sans le charger en mémoire. `url` vient d'une
+  /// fiche. Le contenu arrive au fil de l'eau, ou s'interrompt par une
+  /// [http.ClientException].
+  Future<http.StreamedResponse> open(String url, Map<String, String> headers) =>
+      _authorized(
+        (token) =>
+            _start('GET', Uri.parse('$apiUrl$url'), token, headers: headers),
+        (response) => response.stream.listen(null).cancel(),
+      );
+
+  /// Envoie avec le jeton, et une seconde fois s'il avait expiré.
+  Future<R> _authorized<R extends http.BaseResponse>(
+    Future<R> Function(String? token) send, [
+    Future<void> Function(R refused)? drop,
+  ]) async {
+    if (_access == null && await hasSession) await _refresh();
+    final used = _access;
+    final response = await send(used);
+    if (response.statusCode != 401 || used == null) return response;
+    await drop?.call(response);
+    // Un autre appel a peut-être déjà renouvelé le jeton entre-temps.
+    if (_access == used) await _refresh();
+    return send(_access);
+  }
+
   Future<dynamic> _send(
     String method,
     String path, {
@@ -155,19 +180,19 @@ class ApiClient {
     Map<String, dynamic>? json,
     bool public = false,
   }) async {
-    if (!public && _access == null && await hasSession) await _refresh();
-    final used = _access;
-    var response = await _raw(method, path, query, json, public ? null : used);
-    if (response.statusCode == 401 && !public && used != null) {
-      // Un autre appel a peut-être déjà renouvelé le jeton entre-temps.
-      if (_access == used) await _refresh();
-      response = await _raw(method, path, query, json, _access);
-    }
+    Future<http.Response> send(String? token) =>
+        _raw(method, path, query, json, token);
+    final response = await (public ? send(null) : _authorized(send));
     final text = utf8.decode(response.bodyBytes);
     if (response.statusCode >= 400) {
       throw ApiException.from(response.statusCode, text);
     }
-    return text.isEmpty ? null : jsonDecode(text);
+    try {
+      return text.isEmpty ? null : jsonDecode(text);
+    } on FormatException {
+      // Un Wi-Fi public peut répondre sa propre page à la place du serveur.
+      throw ApiException.offline;
+    }
   }
 
   Future<http.Response> _raw(
@@ -181,16 +206,31 @@ class ApiClient {
     if (query != null && query.isNotEmpty) {
       uri = uri.replace(queryParameters: query);
     }
-    final request = http.Request(method, uri);
+    final response = await _start(method, uri, token, json: json);
+    try {
+      return await http.Response.fromStream(response).timeout(_timeout);
+    } on http.ClientException {
+      throw ApiException.offline;
+    } on TimeoutException {
+      throw ApiException.offline;
+    }
+  }
+
+  Future<http.StreamedResponse> _start(
+    String method,
+    Uri uri,
+    String? token, {
+    Map<String, dynamic>? json,
+    Map<String, String> headers = const {},
+  }) async {
+    final request = http.Request(method, uri)..headers.addAll(headers);
     if (token != null) request.headers['Authorization'] = 'Bearer $token';
     if (json != null) {
       request.headers['Content-Type'] = 'application/json';
       request.body = jsonEncode(json);
     }
     try {
-      return await http.Response.fromStream(
-        await _http.send(request).timeout(_timeout),
-      ).timeout(_timeout);
+      return await _http.send(request).timeout(_timeout);
     } on http.ClientException {
       throw ApiException.offline;
     } on TimeoutException {

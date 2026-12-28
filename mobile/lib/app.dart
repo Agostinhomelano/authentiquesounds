@@ -10,16 +10,21 @@ import 'features/auth/intro_pages.dart';
 import 'features/auth/login_page.dart';
 import 'features/auth/session.dart';
 import 'features/auth/signup_page.dart';
+import 'features/downloads/download_widgets.dart';
+import 'features/downloads/downloads.dart';
+import 'features/downloads/downloads_page.dart';
 import 'features/library/home_page.dart';
 import 'features/library/lyrics_page.dart';
 import 'features/library/search_page.dart';
 import 'features/library/song_page.dart';
 import 'features/player/lock_screen.dart';
 import 'features/player/mini_player.dart';
+import 'features/player/player.dart';
 import 'features/player/player_page.dart';
 import 'features/profile/edit_profile_page.dart';
 import 'features/profile/password_page.dart';
 import 'features/profile/profile_page.dart';
+import 'features/profile/settings_page.dart';
 
 const _outside = {'/intro', '/login', '/signup', '/code', '/reset'};
 
@@ -96,7 +101,7 @@ final routerProvider = Provider<GoRouter>((ref) {
         },
       ),
       StatefulShellRoute.indexedStack(
-        builder: (_, _, shell) => _Shell(shell),
+        builder: (_, _, shell) => WithOfflineLine(_Shell(shell)),
         branches: [
           for (final (path, page) in const [
             ('/home', HomePage()),
@@ -110,6 +115,11 @@ final routerProvider = Provider<GoRouter>((ref) {
         ],
       ),
       GoRoute(path: '/player', builder: (_, _) => const PlayerPage()),
+      GoRoute(
+        path: '/downloads',
+        builder: (_, _) => const WithOfflineLine(DownloadsPage()),
+      ),
+      GoRoute(path: '/settings', builder: (_, _) => const SettingsPage()),
       GoRoute(path: '/account', builder: (_, _) => const EditProfilePage()),
       GoRoute(
         path: '/account/password',
@@ -133,7 +143,8 @@ final routerProvider = Provider<GoRouter>((ref) {
       ),
       GoRoute(
         path: '/song/:id',
-        builder: (_, state) => SongPage(state.pathParameters['id']!),
+        builder: (_, state) =>
+            WithOfflineLine(SongPage(state.pathParameters['id']!)),
         routes: [
           GoRoute(
             path: 'lyrics/:resource',
@@ -180,7 +191,13 @@ class App extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    ref.watch(lockScreenLinkProvider);
+    ref
+      ..watch(lockScreenLinkProvider)
+      // La file reprend dès l'ouverture, sans attendre qu'un écran la montre.
+      ..listen(downloadsProvider, (_, _) {})
+      ..listen(sessionProvider.select((s) => s.member != null), (_, member) {
+        if (!member) ref.read(playerProvider.notifier).closeKept();
+      });
     return MaterialApp.router(
       title: 'Authentic Sounds',
       debugShowCheckedModeBanner: false,

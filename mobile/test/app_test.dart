@@ -1,7 +1,10 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:authentic_sounds/core/widgets.dart';
 import 'package:authentic_sounds/features/auth/intro_pages.dart';
+import 'package:drift/drift.dart' show QueryExecutor;
+import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
@@ -35,8 +38,7 @@ void main() {
 
   FakeServer server([Map<String, Reply Function(dynamic)> more = const {}]) =>
       FakeServer({
-        'GET works/': (_) => (200, page([song()])),
-        'GET works/w1/': (_) => (200, song()),
+        'GET works/changes/': (_) => (200, changes([song()])),
         'GET categories/': (_) => (
           200,
           [
@@ -236,51 +238,66 @@ void main() {
   testWidgets('recherche : attend la fin de la frappe et filtre', (
     tester,
   ) async {
-    final fake = server();
+    final fake = server({
+      'GET works/changes/': (_) => (
+        200,
+        changes([
+          song(),
+          song(
+            id: 'w2',
+            title: 'Grâce du matin',
+            resources: [resource('r9', 'SCORE')],
+          ),
+          song(
+            id: 'w3',
+            title: 'Alléluia',
+            resources: [resource('r8', 'AUDIO', voice: 'S')],
+          ),
+        ]),
+      ),
+    });
     await startApp(tester, fake, MemoryStore(visitor));
     await tapText(tester, 'Recherche');
+    expect(find.text('3 chants'), findsOneWidget);
     fake.calls.clear();
-    for (final text in ['g', 'gr', 'grâce']) {
+    for (final text in ['g', 'gr', 'GRACE']) {
       await tester.enterText(find.byType(TextField), text);
       await tester.pump(const Duration(milliseconds: 100));
     }
+    expect(find.text('3 chants'), findsOneWidget);
     await tester.pumpAndSettle(const Duration(milliseconds: 400));
-    expect(fake.calls, hasLength(1));
-    expect(fake.calls.single.url.queryParameters, {'search': 'grâce'});
+    expect(find.text('2 chants'), findsOneWidget);
     for (final filter in ['Alto', 'Audio']) {
       await tester.tap(find.widgetWithText(ChoiceButton, filter));
       await tester.pumpAndSettle();
     }
-    expect(fake.calls.last.url.queryParameters, {
-      'search': 'grâce',
-      'kind': 'AUDIO',
-      'voice': 'A',
-    });
+    expect(find.text('1 chant'), findsOneWidget);
+    expect(fake.calls, isEmpty); // tout se passe sur le téléphone
   });
 
   testWidgets('la bibliothèque charge la suite en défilant', (tester) async {
     final fake = server({
-      'GET works/': (request) =>
-          (request.url as Uri).queryParameters['page'] == '2'
-          ? (200, page([song(id: 'w99', title: 'Le dernier')]))
-          : (
-              200,
-              page([
-                for (var i = 0; i < 30; i++) song(id: 'w$i', title: 'Chant $i'),
-              ], next: 'http://x/?page=2'),
-            ),
+      'GET works/changes/': (_) => (
+        200,
+        changes([
+          for (var i = 0; i < 70; i++)
+            song(id: 'w$i', title: 'Chant ${'$i'.padLeft(2, '0')}'),
+        ]),
+      ),
     });
     await startApp(tester, fake, MemoryStore(visitor));
     await tapText(tester, 'Bibliothèque');
+    expect(find.text('70 chants'), findsOneWidget);
+    expect(find.text('Chant 69'), findsNothing);
     await tester.scrollUntilVisible(
-      find.text('Le dernier'),
+      find.text('Chant 69'),
       400,
       scrollable: find.byType(Scrollable).hitTestable().first,
     );
-    expect(find.text('Le dernier'), findsOneWidget);
+    expect(find.text('Chant 69'), findsOneWidget);
   });
 
-  testWidgets('sans réseau : le membre entre, et peut réessayer', (
+  testWidgets('tout premier démarrage sans réseau : on peut réessayer', (
     tester,
   ) async {
     final fake = server()..offline = true;
@@ -297,6 +314,73 @@ void main() {
       ..routes['POST auth/refresh/'] = (_) => (200, tokens);
     await tapText(tester, 'Réessayer');
     expect(find.text('Grâce infinie'), findsOneWidget);
+  });
+
+  testWidgets('mode avion : liste, recherche, fiche et paroles', (
+    tester,
+  ) async {
+    final folder = Directory.systemTemp.createTempSync('songs');
+    addTearDown(() => folder.deleteSync(recursive: true));
+    QueryExecutor memory() => NativeDatabase(File('${folder.path}/s.sqlite'));
+    await startApp(tester, server(), MemoryStore(visitor), memory: memory());
+    expect(find.text('Grâce infinie'), findsOneWidget);
+    // L'application est fermée, puis rouverte sans réseau.
+    await tester.pumpWidget(const SizedBox());
+    final fake = server()..offline = true;
+    await startApp(tester, fake, MemoryStore(visitor), memory: memory());
+    expect(find.textContaining('Pas de connexion'), findsNothing);
+    await tapText(tester, 'Bibliothèque');
+    await tapText(tester, 'Louanges');
+    expect(find.text('Aucun chant dans cette catégorie.'), findsOneWidget);
+    await tapText(tester, 'Recherche');
+    await tester.enterText(find.byType(TextField), 'lumiere guide');
+    await tester.pumpAndSettle(const Duration(milliseconds: 400));
+    await tapText(tester, 'Grâce infinie');
+    await tapText(tester, 'Lire les paroles');
+    expect(find.text('Ta lumière me guide'), findsOneWidget);
+    await tester.tap(find.byTooltip('Retour'));
+    await tester.pumpAndSettle();
+    // Tout en haut d'abord : ensuite seulement, tirer met à jour.
+    await tester.ensureVisible(find.byTooltip('Retour'));
+    await tester.drag(find.text('Lire les paroles'), const Offset(0, 60));
+    await tester.pumpAndSettle();
+    await tester.fling(
+      find.text('Lire les paroles'),
+      const Offset(0, 400),
+      1000,
+    );
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Pas de connexion'), findsOneWidget);
+    expect(find.text('Lire les paroles'), findsOneWidget);
+  });
+
+  testWidgets('au retour dans l’application, un chant retiré disparaît', (
+    tester,
+  ) async {
+    final fake = server();
+    await startApp(tester, fake, MemoryStore(visitor));
+    expect(find.text('Grâce infinie'), findsOneWidget);
+    fake.routes['GET works/changes/'] = (_) => (
+      200,
+      changes(
+        [song(id: 'w2', title: 'Nouveau chant')],
+        seq: 3,
+        removed: ['w1'],
+      ),
+    );
+    for (final state in [
+      AppLifecycleState.inactive,
+      AppLifecycleState.hidden,
+      AppLifecycleState.paused,
+      AppLifecycleState.hidden,
+      AppLifecycleState.inactive,
+      AppLifecycleState.resumed,
+    ]) {
+      tester.binding.handleAppLifecycleStateChanged(state);
+    }
+    await tester.pumpAndSettle();
+    expect(find.text('Grâce infinie'), findsNothing);
+    expect(find.text('Nouveau chant'), findsOneWidget);
   });
 
   testWidgets('profil, puis déconnexion', (tester) async {

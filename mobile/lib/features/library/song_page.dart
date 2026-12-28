@@ -4,6 +4,9 @@ import 'package:material_ui/material_ui.dart';
 import '../../app.dart';
 import '../../core/theme.dart';
 import '../../core/widgets.dart';
+import '../auth/session.dart';
+import '../downloads/download_widgets.dart';
+import '../downloads/downloads.dart';
 import '../player/mini_player.dart';
 import '../player/player.dart';
 import 'models.dart';
@@ -37,7 +40,7 @@ class _SongPageState extends ConsumerState<SongPage> {
     return AppPage(
       wood: 330,
       bottom: ref.watch(playerProvider) == null ? null : const MiniPlayer(),
-      onRefresh: () => ref.refresh(workProvider(widget.id).future),
+      onRefresh: () => refreshSongs(context, ref),
       children: [
         Align(
           alignment: Alignment.centerLeft,
@@ -94,6 +97,10 @@ class _SongPageState extends ConsumerState<SongPage> {
         ],
       ),
       const SizedBox(height: 24),
+      if (version.audios.isNotEmpty) ...[
+        SongDownloadButton(work, version),
+        const SizedBox(height: 24),
+      ],
       if (work.versions.length > 1) ...[
         Row(
           children: [
@@ -125,11 +132,12 @@ class _SongPageState extends ConsumerState<SongPage> {
       if (!onlyLyrics) ...[
         Text('Voix et ressources', style: body(18, 700)),
         const SizedBox(height: 6),
-        for (final MapEntry(key: code, value: name) in voiceNames.entries)
+        for (final Voice(:code, :name) in version.voices)
           _VoiceRow(
             name,
             audio: version.find('AUDIO', code),
             score: version.find('SCORE', code),
+            common: version.find('SCORE', Voice.main.first.code),
             onPlay: () => _play(work, version, version.find('AUDIO', code)!),
             onRead: () => _notYet('Le lecteur de partitions'),
           ),
@@ -192,23 +200,36 @@ class _LyricsCard extends StatelessWidget {
   }
 }
 
-class _VoiceRow extends StatelessWidget {
+class _VoiceRow extends ConsumerWidget {
   const _VoiceRow(
     this.name, {
     required this.audio,
-    required this.score,
+    required Resource? score,
+    required Resource? common,
     required this.onPlay,
     required this.onRead,
-  });
+  }) : score = score ?? common,
+       shared = score == null && common != null;
 
   final String name;
   final Resource? audio;
   final Resource? score;
+
+  /// Cette voix lit la partition de tout le chœur.
+  final bool shared;
   final VoidCallback onPlay;
   final VoidCallback onRead;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    final kept =
+        ref.watch(sessionProvider).member != null &&
+        ref.watch(
+          downloadsProvider.select((queue) {
+            final items = queue.of(audio?.id ?? '');
+            return items.isNotEmpty && items.every((item) => item.isDone);
+          }),
+        );
     final pages = score?.pages ?? 0;
     return ConstrainedBox(
       constraints: const BoxConstraints(minHeight: 58),
@@ -223,8 +244,11 @@ class _VoiceRow extends StatelessWidget {
                 Text(
                   [
                     audio == null ? 'pas d’audio' : 'Audio ${audio!.duration}',
+                    if (kept) 'hors ligne',
                     score == null
                         ? 'pas de partition'
+                        : shared
+                        ? 'partition commune'
                         : pages == 1
                         ? '1 page'
                         : '$pages pages',
