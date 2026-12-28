@@ -1,7 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../app.dart';
 import '../../core/theme.dart';
 import '../../core/widgets.dart';
 import '../auth/session.dart';
@@ -33,13 +33,13 @@ class ProfilePage extends ConsumerWidget {
           const SizedBox(height: 26),
           AppButton(
             'Créer mon compte',
-            onPressed: () => context.push('/signup'),
+            onPressed: () => openPage(context, '/signup'),
           ),
           const SizedBox(height: 10),
           AppButton(
             'Se connecter',
             secondary: true,
-            onPressed: () => context.push('/login'),
+            onPressed: () => openPage(context, '/login'),
           ),
         ],
       );
@@ -76,6 +76,28 @@ class ProfilePage extends ConsumerWidget {
           ),
         ),
         const SizedBox(height: 24),
+        AppButton(
+          'Modifier mon compte',
+          icon: 'edit',
+          onPressed: () => openPage(context, '/account'),
+        ),
+        const SizedBox(height: 10),
+        if (member.isAdministrator) ...[
+          AppButton(
+            'Structures de l’Église',
+            icon: 'church',
+            secondary: true,
+            onPressed: () => openPage(context, '/structures'),
+          ),
+          const SizedBox(height: 10),
+        ],
+        AppButton(
+          'Changer mon mot de passe',
+          icon: 'lock',
+          secondary: true,
+          onPressed: () => openPage(context, '/account/password'),
+        ),
+        const SizedBox(height: 10),
         AppButton(
           'Se déconnecter',
           icon: 'out',

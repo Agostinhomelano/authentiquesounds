@@ -40,6 +40,14 @@ mixin FormSending<T extends ConsumerStatefulWidget> on ConsumerState<T> {
   );
 }
 
+/// Règles d'un nouveau mot de passe, écrit deux fois.
+Map<String, String> checkNewPassword(String password, String again) => {
+  if (password.length < 8)
+    'password': '8 caractères minimum.'
+  else if (password != again)
+    'confirm': 'Les deux mots de passe sont différents.',
+};
+
 class LoginPage extends ConsumerStatefulWidget {
   const LoginPage({super.key});
 

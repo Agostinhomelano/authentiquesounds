@@ -1,0 +1,310 @@
+import 'dart:math';
+
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../../app.dart';
+import '../../core/theme.dart';
+import '../../core/widgets.dart';
+import '../library/models.dart';
+import 'player.dart';
+
+class PlayerPage extends ConsumerWidget {
+  const PlayerPage({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final now = ref.watch(playerProvider);
+    final player = ref.read(playerProvider.notifier);
+    return AppPage(
+      wood: 420,
+      children: [
+        Row(
+          children: [
+            RoundButton('down', 'Réduire le lecteur', () => goBack(context)),
+            Expanded(
+              child: Text(
+                'Lecture',
+                textAlign: TextAlign.center,
+                style: body(14.5, 700),
+              ),
+            ),
+            const SizedBox(width: 44),
+          ],
+        ),
+        const SizedBox(height: 18),
+        if (now == null)
+          const InfoPanel('Aucun chant dans le lecteur. Choisis-en un.')
+        else
+          ..._content(context, now, player),
+      ],
+    );
+  }
+
+  List<Widget> _content(
+    BuildContext context,
+    Playback now,
+    PlayerController player,
+  ) {
+    final lyrics = now.version.lyrics;
+    final cover = min(272.0, MediaQuery.sizeOf(context).height * .32);
+    return [
+      Center(child: Cover(now.work.id, size: cover, radius: 24)),
+      const SizedBox(height: 20),
+      Semantics(header: true, child: Text(now.work.title, style: title(29))),
+      const SizedBox(height: 4),
+      Text(now.subtitle, style: body(14.5, 500, AppColors.textSoft)),
+      const SizedBox(height: 18),
+      _Voices(now, player.chooseVoice),
+      const SizedBox(height: 14),
+      if (now.failed) ...[
+        ErrorPanel(
+          'Impossible de lire ce chant. Vérifie ton réseau.',
+          onRetry: player.retry,
+        ),
+        const SizedBox(height: 8),
+      ],
+      _Progress(now, player.seek),
+      const SizedBox(height: 10),
+      Row(
+        mainAxisAlignment: MainAxisAlignment.center,
+        spacing: 26,
+        children: [
+          _Jump('back10', 'Reculer de 10 secondes', player.back),
+          PlayButton(now, player.toggle, size: 74),
+          _Jump('ahead10', 'Avancer de 10 secondes', player.forward),
+        ],
+      ),
+      if (lyrics != null) ...[
+        const SizedBox(height: 22),
+        AppButton(
+          'Paroles',
+          icon: 'text',
+          secondary: true,
+          onPressed: () =>
+              openPage(context, '/song/${now.work.id}/lyrics/${lyrics.id}'),
+        ),
+      ],
+    ];
+  }
+}
+
+class PlayButton extends StatelessWidget {
+  const PlayButton(this.now, this.onPressed, {super.key, this.size = 44});
+
+  final Playback now;
+  final VoidCallback onPressed;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) => now.loading
+      ? Semantics(
+          label: 'Chargement du chant',
+          child: Container(
+            width: size,
+            height: size,
+            padding: EdgeInsets.all(size * .28),
+            decoration: const BoxDecoration(
+              color: AppColors.amber,
+              shape: BoxShape.circle,
+            ),
+            child: const CircularProgressIndicator(
+              strokeWidth: 2.5,
+              color: AppColors.ebony,
+            ),
+          ),
+        )
+      : RoundButton(
+          now.playing ? 'pause' : 'play',
+          now.playing ? 'Pause' : 'Lecture',
+          onPressed,
+          background: AppColors.amber,
+          color: AppColors.ebony,
+          size: size,
+          iconSize: size * .43,
+        );
+}
+
+class _Jump extends StatelessWidget {
+  const _Jump(this.icon, this.label, this.onPressed);
+
+  final String icon;
+  final String label;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) => Stack(
+    alignment: Alignment.center,
+    children: [
+      RoundButton(icon, label, onPressed, size: 56, iconSize: 40),
+      // Le cercle de l'icône est un peu plus bas que son centre.
+      IgnorePointer(
+        child: ExcludeSemantics(
+          child: Padding(
+            padding: const EdgeInsets.only(top: 3),
+            child: Text(
+              '10',
+              textScaler: TextScaler.noScaling,
+              style: body(11, 700),
+            ),
+          ),
+        ),
+      ),
+    ],
+  );
+}
+
+/// Barre à faire glisser. Le chant n'avance qu'au relâchement.
+class _Progress extends ConsumerStatefulWidget {
+  const _Progress(this.now, this.onSeek);
+
+  final Playback now;
+  final ValueChanged<Duration> onSeek;
+
+  @override
+  ConsumerState<_Progress> createState() => _ProgressState();
+}
+
+class _ProgressState extends ConsumerState<_Progress> {
+  double? _dragged;
+
+  @override
+  Widget build(BuildContext context) {
+    final length = widget.now.duration;
+    final end = max(1.0, length.inMilliseconds.toDouble());
+    final heard = widget.now.loading
+        ? 0.0
+        : (ref.watch(positionProvider).value ?? Duration.zero).inMilliseconds
+              .toDouble();
+    final shown = (_dragged ?? heard).clamp(0.0, end);
+    String text(double value) => clock(Duration(milliseconds: value.round()));
+    return Column(
+      children: [
+        SliderTheme(
+          data: const SliderThemeData(
+            trackHeight: 5,
+            activeTrackColor: AppColors.amber,
+            inactiveTrackColor: AppColors.line,
+            thumbColor: AppColors.text,
+            overlayColor: Color(0x33F39A32),
+            padding: EdgeInsets.symmetric(horizontal: 8, vertical: 12),
+          ),
+          child: Slider(
+            value: shown,
+            max: end,
+            semanticFormatterCallback: (value) =>
+                '${text(value)} sur ${clock(length)}',
+            onChanged: widget.now.loading || widget.now.failed
+                ? null
+                : (value) => setState(() => _dragged = value),
+            onChangeEnd: (value) {
+              widget.onSeek(Duration(milliseconds: value.round()));
+              setState(() => _dragged = null);
+            },
+          ),
+        ),
+        ExcludeSemantics(
+          child: Row(
+            children: [
+              Expanded(child: Text(text(shown), style: body(13, 600))),
+              Text(clock(length), style: body(13, 500, AppColors.textSoft)),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _Voices extends StatelessWidget {
+  const _Voices(this.now, this.onChoose);
+
+  final Playback now;
+  final ValueChanged<String> onChoose;
+
+  /// Épaisseur des cordes, de la plus fine à la plus grave.
+  static const _strings = {
+    'FULL': [.8, 1.2, 1.7, 2.2],
+    'S': [1.2],
+    'A': [2.0],
+    'T': [3.0],
+    'B': [4.2],
+  };
+
+  @override
+  Widget build(BuildContext context) => Row(
+    spacing: 6,
+    children: [
+      for (final MapEntry(key: code, value: name) in voiceNames.entries)
+        Expanded(child: _button(code, name)),
+    ],
+  );
+
+  Widget _button(String code, String name) {
+    final exists = now.version.find('AUDIO', code) != null;
+    final on = code == now.audio.voice;
+    final color = on
+        ? AppColors.ebony
+        : exists
+        ? AppColors.text
+        : AppColors.textSoft;
+    return Semantics(
+      button: true,
+      selected: on,
+      enabled: exists,
+      label: exists ? name : '$name, absente',
+      excludeSemantics: true,
+      onTap: exists ? () => onChoose(code) : null,
+      child: Material(
+        color: on
+            ? AppColors.amber
+            : exists
+            ? AppColors.surfaceHigh
+            : Colors.transparent,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(14),
+          side: exists
+              ? BorderSide.none
+              : const BorderSide(color: AppColors.line, width: 1.5),
+        ),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(14),
+          onTap: exists ? () => onChoose(code) : null,
+          child: SizedBox(
+            height: 64,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 5),
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  _fit(Text(name, style: body(13.5, 700, color))),
+                  const SizedBox(height: 4),
+                  if (exists)
+                    SizedBox(
+                      height: 14,
+                      width: 40,
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        spacing: 2,
+                        children: [
+                          for (final width in _strings[code]!)
+                            Container(height: width, color: color),
+                        ],
+                      ),
+                    )
+                  else
+                    _fit(Text('Absente', style: body(11.5, 500, color))),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// Le nom rétrécit au lieu de déborder sur un petit écran.
+  Widget _fit(Widget text) => Flexible(
+    child: FittedBox(fit: BoxFit.scaleDown, child: text),
+  );
+}

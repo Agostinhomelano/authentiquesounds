@@ -79,11 +79,17 @@ class Resource {
       voice = json['voice'] as String? ?? 'FULL',
       text = json['text'] as String,
       language = json['language'] as String,
+      syncGroup = json['sync_group_id'] as String?,
+      url = _firstUrl(json['files'] as List),
       publishedAt = DateTime.tryParse(json['published_at'] as String? ?? '')
           ?.toLocal(),
       durationMs = _sum(json['files'] as List, 'duration_ms'),
       pages = _sum(json['files'] as List, 'page_count'),
       contributor = json['contributor'] as Map<String, dynamic>;
+
+  static String _firstUrl(List files) => files.isEmpty
+      ? ''
+      : (files.first as Map<String, dynamic>)['url'] as String;
 
   static int _sum(List files, String key) => files.fold(
     0,
@@ -95,6 +101,12 @@ class Resource {
   final String voice;
   final String text;
   final String language;
+
+  /// Les voix d'un même groupe ont été enregistrées ensemble.
+  final String? syncGroup;
+
+  /// Adresse du premier fichier, sans le nom du serveur.
+  final String url;
   final DateTime? publishedAt;
   final int durationMs;
   final int pages;

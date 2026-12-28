@@ -23,6 +23,7 @@ class Member {
     'DIRIGEANT' => 'Dirigeant',
     _ => 'Choriste',
   };
+  bool get isAdministrator => json['role'] == 'ADMIN';
   String? get ministry =>
       (json['ministry'] as Map<String, dynamic>?)?['label'] as String?;
   Map<String, dynamic>? get community =>
@@ -88,8 +89,10 @@ class SessionController extends Notifier<Session> {
     }
   }
 
-  Future<void> refreshMember() async {
-    final json = await _api.get('me/') as Map<String, dynamic>;
+  Future<void> refreshMember() async =>
+      _keep(await _api.get('me/') as Map<String, dynamic>);
+
+  Future<void> _keep(Map<String, dynamic> json) async {
     await _store.write(_memberKey, jsonEncode(json));
     if (!ref.mounted) return;
     state = Session(ready: true, member: Member(json), introSeen: true);
@@ -165,6 +168,18 @@ class SessionController extends Notifier<Session> {
         'code': code,
         'password': password,
       }, public: true);
+
+  /// Seuls les champs changés sont envoyés.
+  Future<void> updateMember(Map<String, dynamic> changes) async =>
+      _keep(await _api.patch('me/', changes) as Map<String, dynamic>);
+
+  /// Le serveur ferme les autres appareils et rend une session neuve à celui-ci.
+  Future<void> changePassword(String current, String password) async => _open(
+    await _api.post('me/password/', {
+      'current_password': current,
+      'password': password,
+    }),
+  );
 
   Future<void> logout() async {
     await _store.delete(_memberKey);

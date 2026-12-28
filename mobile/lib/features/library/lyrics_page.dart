@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../app.dart';
 import '../../core/theme.dart';
 import '../../core/widgets.dart';
+import '../player/mini_player.dart';
 import 'models.dart';
 import 'repository.dart';
 
@@ -33,32 +34,36 @@ class _LyricsPageState extends ConsumerState<LyricsPage> {
     return AppPage(
       bottom: found == null
           ? null
-          : Align(
-              alignment: Alignment.centerLeft,
-              child: Container(
-                decoration: BoxDecoration(
-                  color: AppColors.surface,
-                  borderRadius: BorderRadius.circular(22),
+          : Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              spacing: 10,
+              children: [
+                Container(
+                  decoration: BoxDecoration(
+                    color: AppColors.surface,
+                    borderRadius: BorderRadius.circular(22),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      RoundButton(
+                        'zout',
+                        'Réduire le texte',
+                        _size == 0 ? null : () => setState(() => _size--),
+                      ),
+                      Text('Texte', style: body(14, 600)),
+                      RoundButton(
+                        'zin',
+                        'Agrandir le texte',
+                        _size == _sizes.length - 1
+                            ? null
+                            : () => setState(() => _size++),
+                      ),
+                    ],
+                  ),
                 ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    RoundButton(
-                      'zout',
-                      'Réduire le texte',
-                      _size == 0 ? null : () => setState(() => _size--),
-                    ),
-                    Text('Texte', style: body(14, 600)),
-                    RoundButton(
-                      'zin',
-                      'Agrandir le texte',
-                      _size == _sizes.length - 1
-                          ? null
-                          : () => setState(() => _size++),
-                    ),
-                  ],
-                ),
-              ),
+                const MiniPlayer(),
+              ],
             ),
       children: [
         BackHeader(

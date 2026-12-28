@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Croix, rayons et vague du logo, en blanc comme Android le demande. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp"
+    android:viewportWidth="24" android:viewportHeight="24">
+    <path android:pathData="M12,2.5V17M8.2,6.5H15.8" android:strokeColor="#FFFFFF" android:strokeWidth="2.2" android:strokeLineCap="round" />
+    <path android:pathData="M8.6,14.6L4.6,11.4M15.4,14.6L19.4,11.4M3.5,20q4.25,-3.2 8.5,0t8.5,0" android:strokeColor="#FFFFFF" android:strokeWidth="1.8" android:strokeLineCap="round" />
+</vector>

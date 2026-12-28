@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'core/theme.dart';
 import 'core/widgets.dart';
+import 'features/admin/structures_page.dart';
 import 'features/auth/code_page.dart';
 import 'features/auth/intro_pages.dart';
 import 'features/auth/login_page.dart';
@@ -13,9 +14,22 @@ import 'features/library/home_page.dart';
 import 'features/library/lyrics_page.dart';
 import 'features/library/search_page.dart';
 import 'features/library/song_page.dart';
+import 'features/player/lock_screen.dart';
+import 'features/player/mini_player.dart';
+import 'features/player/player_page.dart';
+import 'features/profile/edit_profile_page.dart';
+import 'features/profile/password_page.dart';
 import 'features/profile/profile_page.dart';
 
 const _outside = {'/intro', '/login', '/signup', '/code', '/reset'};
+
+/// Ce qui décide des pages permises.
+Object _access(Session session) => (
+  session.ready,
+  session.introSeen,
+  session.member != null,
+  session.member?.isAdministrator,
+);
 
 final routerProvider = Provider<GoRouter>((ref) {
   final changes = ValueNotifier(0);
@@ -27,7 +41,8 @@ final routerProvider = Provider<GoRouter>((ref) {
         now.member != null) {
       // Connexion réussie : on ferme les pages ouvertes par-dessus l'accueil.
       router.go('/home');
-    } else {
+    } else if (before == null || _access(before) != _access(now)) {
+      // Un nom modifié ne compte pas : relancer annulerait un retour en cours.
       changes.value++;
     }
   });
@@ -56,6 +71,12 @@ final routerProvider = Provider<GoRouter>((ref) {
         return first ? '/intro' : '/home';
       }
       if (session.member != null && _outside.contains(here)) return '/home';
+      // Confort seulement : c'est Django qui refuse les droits.
+      if (here.startsWith('/account') && session.member == null ||
+          here.startsWith('/structures') &&
+              !(session.member?.isAdministrator ?? false)) {
+        return '/home';
+      }
       if (here == '/code' && state.extra is! CodeSent) return '/login';
       return null;
     },
@@ -88,6 +109,28 @@ final routerProvider = Provider<GoRouter>((ref) {
             ),
         ],
       ),
+      GoRoute(path: '/player', builder: (_, _) => const PlayerPage()),
+      GoRoute(path: '/account', builder: (_, _) => const EditProfilePage()),
+      GoRoute(
+        path: '/account/password',
+        builder: (_, _) => const PasswordPage(),
+      ),
+      GoRoute(
+        path: '/structures',
+        builder: (_, _) => const StructuresPage(),
+        routes: [
+          GoRoute(
+            path: 'field/:id',
+            builder: (_, state) =>
+                StructuresPage(field: state.pathParameters['id']),
+          ),
+          GoRoute(
+            path: 'district/:id',
+            builder: (_, state) =>
+                StructuresPage(district: state.pathParameters['id']),
+          ),
+        ],
+      ),
       GoRoute(
         path: '/song/:id',
         builder: (_, state) => SongPage(state.pathParameters['id']!),
@@ -111,16 +154,40 @@ final routerProvider = Provider<GoRouter>((ref) {
 void goBack(BuildContext context, [String fallback = '/home']) =>
     context.canPop() ? context.pop() : context.go(fallback);
 
+/// Ouvre une page une seule fois : si elle est déjà dessous, on y revient.
+void openPage(BuildContext context, String path) {
+  final router = GoRouter.of(context);
+  List<String> opened() => [
+    for (final match in router.routerDelegate.currentConfiguration.matches)
+      if (match is ImperativeRouteMatch)
+        match.matches.uri.path
+      else
+        match.matchedLocation,
+  ];
+  final pages = opened();
+  final index = pages.lastIndexOf(path);
+  if (index < 0) {
+    router.push(path);
+    return;
+  }
+  for (var i = pages.length - 1; i > index; i--) {
+    router.pop();
+  }
+}
+
 class App extends ConsumerWidget {
   const App({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) => MaterialApp.router(
-    title: 'Authentic Sounds',
-    debugShowCheckedModeBanner: false,
-    theme: appTheme(),
-    routerConfig: ref.watch(routerProvider),
-  );
+  Widget build(BuildContext context, WidgetRef ref) {
+    ref.watch(lockScreenLinkProvider);
+    return MaterialApp.router(
+      title: 'Authentic Sounds',
+      debugShowCheckedModeBanner: false,
+      theme: appTheme(),
+      routerConfig: ref.watch(routerProvider),
+    );
+  }
 }
 
 class _Shell extends StatelessWidget {
@@ -147,10 +214,17 @@ class _Shell extends StatelessWidget {
         top: false,
         child: Padding(
           padding: const EdgeInsets.fromLTRB(6, 6, 6, 8),
-          child: Row(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            spacing: 6,
             children: [
-              for (final (index, (icon, label)) in _tabs.indexed)
-                Expanded(child: _tab(index, icon, label)),
+              const MiniPlayer(),
+              Row(
+                children: [
+                  for (final (index, (icon, label)) in _tabs.indexed)
+                    Expanded(child: _tab(index, icon, label)),
+                ],
+              ),
             ],
           ),
         ),

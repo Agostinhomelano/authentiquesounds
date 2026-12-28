@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../app.dart';
 import '../../core/theme.dart';
 import '../../core/widgets.dart';
 import '../auth/session.dart';
@@ -87,14 +88,14 @@ class HomePage extends ConsumerWidget {
                     Expanded(
                       child: AppButton(
                         'Créer un compte',
-                        onPressed: () => context.push('/signup'),
+                        onPressed: () => openPage(context, '/signup'),
                       ),
                     ),
                     Expanded(
                       child: AppButton(
                         'Se connecter',
                         secondary: true,
-                        onPressed: () => context.push('/login'),
+                        onPressed: () => openPage(context, '/login'),
                       ),
                     ),
                   ],

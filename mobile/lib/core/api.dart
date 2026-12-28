@@ -145,6 +145,9 @@ class ApiClient {
     bool public = false,
   }) => _send('POST', path, json: json, public: public);
 
+  Future<dynamic> patch(String path, Map<String, dynamic> json) =>
+      _send('PATCH', path, json: json);
+
   Future<dynamic> _send(
     String method,
     String path, {

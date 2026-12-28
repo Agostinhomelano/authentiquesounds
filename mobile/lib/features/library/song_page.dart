@@ -1,10 +1,11 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../app.dart';
 import '../../core/theme.dart';
 import '../../core/widgets.dart';
+import '../player/mini_player.dart';
+import '../player/player.dart';
 import 'models.dart';
 import 'repository.dart';
 import 'work_widgets.dart';
@@ -21,6 +22,11 @@ class SongPage extends ConsumerStatefulWidget {
 class _SongPageState extends ConsumerState<SongPage> {
   String? _version;
 
+  void _play(WorkDetail work, Version version, Resource audio) {
+    ref.read(playerProvider.notifier).open(work, version, audio);
+    openPage(context, '/player');
+  }
+
   void _notYet(String what) =>
       showMessage(context, '$what arrive dans la prochaine étape.');
 
@@ -30,6 +36,7 @@ class _SongPageState extends ConsumerState<SongPage> {
     final work = song.value;
     return AppPage(
       wood: 330,
+      bottom: ref.watch(playerProvider) == null ? null : const MiniPlayer(),
       onRefresh: () => ref.refresh(workProvider(widget.id).future),
       children: [
         Align(
@@ -111,7 +118,7 @@ class _SongPageState extends ConsumerState<SongPage> {
       if (lyrics != null) ...[
         _LyricsCard(
           lyrics,
-          () => context.push('/song/${work.id}/lyrics/${lyrics.id}'),
+          () => openPage(context, '/song/${work.id}/lyrics/${lyrics.id}'),
         ),
         const SizedBox(height: 24),
       ],
@@ -123,7 +130,7 @@ class _SongPageState extends ConsumerState<SongPage> {
             name,
             audio: version.find('AUDIO', code),
             score: version.find('SCORE', code),
-            onPlay: () => _notYet('Le lecteur audio'),
+            onPlay: () => _play(work, version, version.find('AUDIO', code)!),
             onRead: () => _notYet('Le lecteur de partitions'),
           ),
         const SizedBox(height: 24),

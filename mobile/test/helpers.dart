@@ -1,7 +1,9 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:authentic_sounds/app.dart';
 import 'package:authentic_sounds/core/api.dart';
+import 'package:authentic_sounds/features/player/sound.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -19,6 +21,77 @@ class MemoryStore extends SecretStore {
   Future<void> write(String key, String value) async => values[key] = value;
   @override
   Future<void> delete(String key) async => values.remove(key);
+}
+
+/// Faux son : garde les ordres reçus et répond comme le module audio.
+class FakeSound extends Sound {
+  final loaded = <(String, Duration)>[];
+  final _states = StreamController<SoundState>.broadcast();
+  final _errors = StreamController<void>.broadcast(sync: true);
+  final _positions = StreamController<Duration>.broadcast(sync: true);
+
+  /// Retient les chargements jusqu'à ce que le test les libère.
+  final waiting = <Completer<void>>[];
+  bool slow = false;
+  bool broken = false;
+  bool playing = false;
+  bool _ended = false;
+  @override
+  Duration position = Duration.zero;
+
+  @override
+  Stream<SoundState> get states => _states.stream;
+  @override
+  Stream<void> get errors => _errors.stream;
+  @override
+  Stream<Duration?> get durations => const Stream.empty();
+  @override
+  Stream<Duration> get positions => _positions.stream;
+
+  void _say({bool finished = false}) =>
+      _states.add((playing: playing, loading: false, finished: finished));
+
+  void advanceTo(Duration time) => _positions.add(position = time);
+  void finish() {
+    _ended = true;
+    _say(finished: true);
+  }
+
+  void cut() => _errors.add(null);
+
+  @override
+  Future<void> load(Uri address, Duration start) async {
+    loaded.add((address.path, start));
+    if (slow) {
+      final turn = Completer<void>();
+      waiting.add(turn);
+      await turn.future;
+    }
+    if (broken) throw Exception('réseau coupé');
+    position = start;
+    _ended = false;
+  }
+
+  @override
+  Future<void> play() async {
+    playing = true;
+    if (_ended) _say(finished: true); // le vrai module a ce retard
+    _ended = false;
+    _say();
+  }
+
+  @override
+  Future<void> pause() async {
+    playing = false;
+    _say(finished: _ended);
+  }
+
+  @override
+  Future<void> stop() async => playing = false;
+  @override
+  Future<void> seek(Duration position) async => advanceTo(position);
+  @override
+  Future<void> dispose() async {}
 }
 
 typedef Reply = (int status, Object? body);
@@ -75,6 +148,7 @@ Map<String, dynamic> resource(
   String kind, {
   String? voice,
   String text = '',
+  String? sync,
 }) => {
   'id': id,
   'version': 'v1',
@@ -83,11 +157,13 @@ Map<String, dynamic> resource(
   'voice': voice,
   'text': text,
   'language': text.isEmpty ? '' : 'Français',
+  'sync_group_id': sync,
   'published_at': '2026-12-28T10:00:00Z',
   'files': text.isNotEmpty
       ? <Object>[]
       : [
           {
+            'url': '/api/v1/resources/$id/files/1/',
             'duration_ms': kind == 'AUDIO' ? 252000 : null,
             'page_count': kind == 'SCORE' ? 3 : null,
           },
@@ -149,6 +225,7 @@ Future<void> startApp(
   FakeServer server,
   MemoryStore store, {
   Size size = const Size(360, 740),
+  FakeSound? sound,
 }) async {
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
@@ -157,6 +234,7 @@ Future<void> startApp(
     ProviderScope(
       retry: (_, _) => null,
       overrides: [
+        soundProvider.overrideWithValue(sound ?? FakeSound()),
         secretStoreProvider.overrideWithValue(store),
         httpClientProvider.overrideWithValue(server.client),
       ],

@@ -557,19 +557,21 @@ class Cover extends StatelessWidget {
     'livre',
   ];
 
-  @override
-  Widget build(BuildContext context) {
+  static String assetOf(String id) {
     final index = id.codeUnits.fold(0, (sum, c) => sum + c) % _names.length;
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(radius),
-      child: SvgPicture.asset(
-        'assets/art/${_names[index]}.svg',
-        width: size,
-        height: size,
-        excludeFromSemantics: true,
-      ),
-    );
+    return 'assets/art/${_names[index]}.svg';
   }
+
+  @override
+  Widget build(BuildContext context) => ClipRRect(
+    borderRadius: BorderRadius.circular(radius),
+    child: SvgPicture.asset(
+      assetOf(id),
+      width: size,
+      height: size,
+      excludeFromSemantics: true,
+    ),
+  );
 }
 
 class Emblem extends StatelessWidget {

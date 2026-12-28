@@ -1,5 +1,6 @@
 package cd.enaa.authentic_sounds
 
-import io.flutter.embedding.android.FlutterActivity
+import com.ryanheise.audioservice.AudioServiceActivity
 
-class MainActivity : FlutterActivity()
+/** Partage le moteur de l'application avec le service de lecture. */
+class MainActivity : AudioServiceActivity()

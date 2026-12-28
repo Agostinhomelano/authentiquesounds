@@ -24,6 +24,7 @@ class CodePage extends ConsumerStatefulWidget {
 class _CodePageState extends ConsumerState<CodePage> with FormSending {
   final _code = TextEditingController();
   final _password = TextEditingController();
+  final _again = TextEditingController();
   late CodeSent _sent = widget.sent;
   late int _wait = _sent.retryAfter;
   Timer? _timer;
@@ -39,6 +40,7 @@ class _CodePageState extends ConsumerState<CodePage> with FormSending {
     _timer?.cancel();
     _code.dispose();
     _password.dispose();
+    _again.dispose();
     super.dispose();
   }
 
@@ -53,8 +55,7 @@ class _CodePageState extends ConsumerState<CodePage> with FormSending {
   void _confirm() {
     final missing = {
       if (_code.text.length != 6) 'code': 'Écris les 6 chiffres reçus.',
-      if (_sent.reset && _password.text.length < 8)
-        'password': '8 caractères minimum.',
+      if (_sent.reset) ...checkNewPassword(_password.text, _again.text),
     };
     if (missing.isNotEmpty) {
       refuse(missing);
@@ -147,6 +148,16 @@ class _CodePageState extends ConsumerState<CodePage> with FormSending {
             placeholder: '8 caractères minimum',
             autofill: AutofillHints.newPassword,
             error: fieldError('password'),
+          ),
+          const SizedBox(height: 14),
+          AppField(
+            'Confirmer le mot de passe',
+            _again,
+            icon: 'lock',
+            password: true,
+            placeholder: 'Écris-le une deuxième fois',
+            autofill: AutofillHints.newPassword,
+            error: fieldError('confirm'),
             onSubmitted: _confirm,
           ),
         ],

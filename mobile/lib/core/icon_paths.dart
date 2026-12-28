@@ -1,5 +1,7 @@
 // Tracés des icônes, repris des maquettes. Grille de 24 par 24.
 const strokeIcons = <String, String>{
+  'back10': '<path d="M12 5a8 8 0 1 1-8 8M15 2l-3 3 3 3"/>',
+  'ahead10': '<path d="M12 5a8 8 0 1 0 8 8M9 2l3 3-3 3"/>',
   'text': '<path d="M4 5h16M7 10h10M4 15h16M7 20h10"/>',
   'mail': '<path d="M3 5h18v14H3zM3 6l9 7 9-7"/>',
   'left': '<path d="M15 5l-7 7 7 7"/>',

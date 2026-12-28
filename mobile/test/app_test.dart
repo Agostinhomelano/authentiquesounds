@@ -166,6 +166,7 @@ void main() {
       ('Adresse e-mail', 'esther@exemple.cd'),
       ('Téléphone', '0820 555 027'),
       ('Mot de passe', 'Violon-et-basse-42'),
+      ('Confirmer le mot de passe', 'violon-et-basse-42'),
     ]) {
       await tester.scrollUntilVisible(
         field(label),
@@ -182,7 +183,18 @@ void main() {
     );
     await choose(tester, 'Champ apostolique', 'Kinshasa');
     await choose(tester, 'District', 'Mont Ngafula');
+    expect(find.text('Bergerie (facultatif)'), findsOneWidget);
     await choose(tester, 'Communauté', 'Cité Verte');
+    await tapText(tester, 'Recevoir mon code');
+    expect(
+      find.text('Les deux mots de passe sont différents.'),
+      findsOneWidget,
+    );
+    expect(fake.paths, isNot(contains('POST auth/register/')));
+    await tester.enterText(
+      field('Confirmer le mot de passe'),
+      'Violon-et-basse-42',
+    );
     await tapText(tester, 'Recevoir mon code');
 
     final form = fake.calls.last;
@@ -192,6 +204,7 @@ void main() {
     expect(json['sex'], 'F');
     expect(json.containsKey('ministry'), isFalse);
     expect(json.containsKey('role'), isFalse);
+    expect(json.containsKey('confirm'), isFalse);
 
     // Le code complet part tout seul.
     await tester.enterText(find.byType(TextField), '000000');
@@ -317,5 +330,276 @@ void main() {
     }
     await tapText(tester, 'Grâce infinie');
     expect(tester.takeException(), isNull);
+  });
+
+  Future<FakeServer> signedIn(
+    WidgetTester tester,
+    Map<String, dynamic> json, [
+    Map<String, Reply Function(dynamic)> more = const {},
+  ]) async {
+    final fake = server({
+      'POST auth/refresh/': (_) => (200, tokens),
+      'GET me/': (_) => (200, json),
+      ...more,
+    });
+    await startApp(
+      tester,
+      fake,
+      MemoryStore({
+        ...visitor,
+        'refresh_token': 'r0',
+        'member': jsonEncode(json),
+      }),
+    );
+    await tapText(tester, 'Profil');
+    return fake;
+  }
+
+  final esther = member({
+    'community': {
+      'id': 'c1',
+      'name': 'Cité Verte',
+      'flock': null,
+      'flock_id': null,
+      'district': 'Mont Ngafula',
+      'district_id': 'd1',
+      'field': 'Kinshasa',
+      'field_id': 'f1',
+    },
+  });
+
+  testWidgets('modifier mon compte : seul ce qui change est envoyé', (
+    tester,
+  ) async {
+    final fake = await signedIn(tester, esther, {
+      'GET fields/': (_) => (
+        200,
+        [
+          {'id': 'f1', 'name': 'Kinshasa'},
+        ],
+      ),
+      'GET districts/': (_) => (
+        200,
+        [
+          {'id': 'd1', 'name': 'Mont Ngafula'},
+        ],
+      ),
+      'GET flocks/': (_) => (200, <Object>[]),
+      'GET communities/': (_) => (
+        200,
+        [
+          {'id': 'c1', 'name': 'Cité Verte'},
+          {'id': 'c2', 'name': 'Kimwenza'},
+        ],
+      ),
+      'PATCH me/': (_) => (200, {...esther, 'nom': 'Mbuyi'}),
+    });
+    expect(find.text('Structures de l’Église'), findsNothing);
+    await tapText(tester, 'Modifier mon compte');
+    expect(find.text('Kabongo'), findsOneWidget);
+    expect(find.text('Mont Ngafula'), findsOneWidget);
+    // Ce district n'a que des communautés.
+    expect(find.text('Bergerie (facultatif)'), findsNothing);
+    await tester.enterText(field('Nom'), '');
+    await tapText(tester, 'Enregistrer');
+    expect(find.text('À remplir.'), findsOneWidget);
+    await tester.enterText(field('Nom'), 'Mbuyi');
+    await tester.pumpAndSettle();
+    await choose(tester, 'Communauté', 'Kimwenza');
+    await tapText(tester, 'Enregistrer');
+    expect(jsonDecode(fake.calls.last.body), {
+      'nom': 'Mbuyi',
+      'community': 'c2',
+    });
+    expect(find.text('Esther Mbuyi'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('changer son mot de passe', (tester) async {
+    final fake = await signedIn(tester, esther, {
+      'POST me/password/': (request) =>
+          (request.body as String).contains('ancien-bon')
+          ? (200, {'access': 'a2', 'refresh': 'r2'})
+          : (
+              400,
+              {
+                'current_password': ['Mot de passe actuel incorrect.'],
+              },
+            ),
+    });
+    await tapText(tester, 'Changer mon mot de passe');
+    await tester.enterText(field('Mot de passe actuel'), 'faux');
+    await tester.enterText(field('Nouveau mot de passe'), 'Harpe-et-luth-7');
+    await tester.enterText(field('Confirmer le mot de passe'), 'autre');
+    await tapText(tester, 'Changer le mot de passe');
+    expect(
+      find.text('Les deux mots de passe sont différents.'),
+      findsOneWidget,
+    );
+    expect(fake.paths, isNot(contains('POST me/password/')));
+    await tester.enterText(
+      field('Confirmer le mot de passe'),
+      'Harpe-et-luth-7',
+    );
+    await tapText(tester, 'Changer le mot de passe');
+    expect(find.text('Mot de passe actuel incorrect.'), findsOneWidget);
+    await tester.enterText(field('Mot de passe actuel'), 'ancien-bon');
+    await tapText(tester, 'Changer le mot de passe');
+    expect(find.text('Mot de passe changé.'), findsOneWidget);
+    expect(find.text('Esther Kabongo'), findsOneWidget);
+  });
+
+  testWidgets('administrateur : ajouter plusieurs districts, puis archiver', (
+    tester,
+  ) async {
+    final districts = <Map<String, dynamic>>[];
+    final fake = await signedIn(tester, member({'role': 'ADMIN'}), {
+      'GET fields/': (_) => (
+        200,
+        [
+          {'id': 'f1', 'name': 'Mont-Amba', 'is_archived': false},
+        ],
+      ),
+      'GET fields/f1/': (_) =>
+          (200, {'id': 'f1', 'name': 'Mont-Amba', 'is_archived': false}),
+      'GET districts/': (_) => (200, [...districts]),
+      'POST districts/': (request) {
+        final json = jsonDecode(request.body as String) as Map<String, dynamic>;
+        if (districts.any((d) => d['name'] == json['name'])) {
+          return (
+            400,
+            {
+              '__all__': ['Ce district existe déjà dans ce champ.'],
+            },
+          );
+        }
+        final row = {
+          ...json,
+          'id': 'd${districts.length + 1}',
+          'is_archived': false,
+        };
+        districts.add(row);
+        return (201, row);
+      },
+      'PATCH districts/d1/': (request) {
+        districts[0] = {
+          ...districts[0],
+          ...jsonDecode(request.body as String) as Map<String, dynamic>,
+        };
+        return (200, districts[0]);
+      },
+    });
+    await tapText(tester, 'Structures de l’Église');
+    await tapText(tester, 'Mont-Amba');
+    expect(find.text('Rien pour le moment.'), findsOneWidget);
+    await tapText(tester, 'Nouveau district');
+    for (final name in ['Lukunga 1', 'Lukunga 2']) {
+      await tester.enterText(field('Nom'), name);
+      await tapText(tester, 'Ajouter');
+      expect(find.text('« $name » est ajouté.'), findsOneWidget);
+    }
+    await tester.enterText(field('Nom'), 'Lukunga 2');
+    await tapText(tester, 'Ajouter');
+    expect(find.text('Ce district existe déjà dans ce champ.'), findsOneWidget);
+    expect(districts.map((d) => d['field']), ['f1', 'f1']);
+    await tapText(tester, 'Terminé');
+    await tester.tap(find.byTooltip('Modifier Lukunga 1'));
+    await tester.pumpAndSettle();
+    await tapText(tester, 'Archiver');
+    expect(find.text('Archivé'), findsOneWidget);
+    expect(districts.first['is_archived'], isTrue);
+    // L'ordre des relectures n'est pas garanti : on vise celle des districts.
+    final reread = fake.calls.lastWhere(
+      (call) => call.url.path.endsWith('districts/'),
+    );
+    expect(reread.method, 'GET');
+    expect(reread.url.queryParameters, {'archived': 'true', 'field': 'f1'});
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('administrateur : communautés avec ou sans bergerie', (
+    tester,
+  ) async {
+    Map<String, dynamic> row(String id, String name, [Map? more]) => {
+      'id': id,
+      'name': name,
+      'is_archived': false,
+      ...?more,
+    };
+    final communities = [
+      row('c1', 'Cité Verte', {'district': 'd1', 'flock': 'b1'}),
+    ];
+    final fake = await signedIn(tester, member({'role': 'ADMIN'}), {
+      'GET fields/': (_) => (200, [row('f1', 'Mont-Amba')]),
+      'GET fields/f1/': (_) => (200, row('f1', 'Mont-Amba')),
+      'GET districts/': (_) => (
+        200,
+        [
+          row('d1', 'Lumière', {'field': 'f1'}),
+          row('d2', 'Ndanou', {'field': 'f1'}),
+        ],
+      ),
+      'GET districts/d1/': (_) => (200, row('d1', 'Lumière')),
+      'GET flocks/': (_) => (
+        200,
+        [
+          row('b1', 'Nord', {'district': 'd1'}),
+        ],
+      ),
+      'GET communities/': (_) => (200, communities),
+      'POST communities/': (_) => (201, <String, Object>{}),
+      'PATCH flocks/b1/': (_) => (200, <String, Object>{}),
+      'PATCH communities/c1/': (_) => (200, <String, Object>{}),
+    });
+    Map<String, dynamic> sentTo(String path) => jsonDecode(
+      fake.calls
+          .lastWhere(
+            (call) => call.method != 'GET' && call.url.path.endsWith(path),
+          )
+          .body,
+    );
+    await tapText(tester, 'Structures de l’Église');
+    await tapText(tester, 'Mont-Amba');
+    await tapText(tester, 'Lumière');
+    expect(find.widgetWithText(Pill, 'Nord'), findsOneWidget);
+
+    await tapText(tester, 'Nouvelle communauté');
+    expect(find.text('Directement dans le district'), findsOneWidget);
+    await tester.enterText(field('Nom'), 'Kimwenza');
+    await tapText(tester, 'Ajouter');
+    expect(sentTo('communities/'), {'district': 'd1', 'name': 'Kimwenza'});
+    await tapText(tester, 'Rattachée à');
+    await tapText(tester, 'Nord');
+    await tester.enterText(field('Nom'), 'Mama Mobutu');
+    await tapText(tester, 'Ajouter');
+    expect(sentTo('communities/'), {'flock': 'b1', 'name': 'Mama Mobutu'});
+    await tapText(tester, 'Terminé');
+
+    await tester.tap(find.byTooltip('Modifier Cité Verte'));
+    await tester.pumpAndSettle();
+    expect(find.text('Mont-Amba › Lumière › Nord'), findsOneWidget);
+    await tapText(tester, 'Rattachée à');
+    await tapText(tester, 'Mont-Amba › Ndanou');
+    await tapText(tester, 'Enregistrer');
+    expect(sentTo('c1/'), {
+      'district': 'd2',
+      'flock': null,
+      'name': 'Cité Verte',
+    });
+
+    await tester.tap(find.byTooltip('Modifier Nord'));
+    await tester.pumpAndSettle();
+    await tapText(tester, 'District');
+    await tapText(tester, 'Mont-Amba › Ndanou');
+    await tapText(tester, 'Enregistrer');
+    expect(sentTo('b1/'), {'district': 'd2', 'name': 'Nord'});
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('un choriste ne peut pas ouvrir les structures', (tester) async {
+    await signedIn(tester, esther);
+    GoRouter.of(tester.element(find.byType(Scaffold).first)).go('/structures');
+    await tester.pumpAndSettle();
+    expect(find.text('Bonjour Esther'), findsOneWidget);
   });
 }

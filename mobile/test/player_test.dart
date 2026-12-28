@@ -1,0 +1,260 @@
+import 'package:authentic_sounds/app.dart';
+import 'package:authentic_sounds/features/library/models.dart';
+import 'package:authentic_sounds/features/library/song_page.dart';
+import 'package:authentic_sounds/features/player/player.dart';
+import 'package:authentic_sounds/features/player/sound.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
+import 'package:material_ui/material_ui.dart';
+
+import 'helpers.dart';
+
+String file(String id) => '/api/v1/resources/$id/files/1/';
+
+void main() {
+  setUpAll(loadFonts);
+
+  final json = song(
+    resources: [
+      resource('full', 'AUDIO', sync: 'g1'),
+      resource('sop', 'AUDIO', voice: 'S'),
+      resource('alto', 'AUDIO', voice: 'A', sync: 'g1'),
+      resource('text', 'LYRICS', text: 'Ta grâce m’a trouvé'),
+    ],
+  );
+
+  group('moteur', () {
+    late FakeSound sound;
+    late ProviderContainer box;
+    late PlayerController player;
+    final work = WorkDetail.fromJson(json);
+    final version = work.versions.single;
+
+    Playback now() => box.read(playerProvider)!;
+    Future<void> settle() => Future<void>.delayed(Duration.zero);
+    Future<void> open(String voice) async {
+      await player.open(work, version, version.find('AUDIO', voice)!);
+      await settle();
+    }
+
+    setUp(() {
+      sound = FakeSound();
+      box = ProviderContainer.test(
+        overrides: [soundProvider.overrideWithValue(sound)],
+      );
+      box.listen(playerProvider, (_, _) {});
+      player = box.read(playerProvider.notifier);
+    });
+
+    test('lecture, pause, et rouvrir la même voix ne recommence pas', () async {
+      await open('S');
+      expect(sound.loaded, [(file('sop'), Duration.zero)]);
+      expect(now().playing, isTrue);
+      await open('S');
+      expect(sound.loaded, hasLength(1));
+      await player.toggle();
+      await settle();
+      expect(now().playing, isFalse);
+      await player.toggle();
+      await settle();
+      expect(now().playing, isTrue);
+    });
+
+    test('avancer et reculer restent dans le chant', () async {
+      await open('S');
+      await player.back();
+      expect(sound.position, Duration.zero);
+      await player.forward();
+      expect(sound.position, const Duration(seconds: 10));
+      await player.seek(const Duration(seconds: 250));
+      await player.forward();
+      expect(sound.position, const Duration(seconds: 252));
+    });
+
+    test('la position suit seulement entre voix synchronisées', () async {
+      await open('FULL');
+      sound.advanceTo(const Duration(seconds: 40));
+      await player.chooseVoice('A');
+      expect(sound.loaded.last, (file('alto'), const Duration(seconds: 40)));
+      await player.chooseVoice('S');
+      expect(sound.loaded.last, (file('sop'), Duration.zero));
+      await player.chooseVoice('B');
+      expect(now().audio.voice, 'S');
+    });
+
+    test('changer de voix en pause ne lance pas le son', () async {
+      await open('FULL');
+      await player.toggle();
+      await player.chooseVoice('A');
+      await settle();
+      expect(now().audio.voice, 'A');
+      expect(now().playing, isFalse);
+    });
+
+    test('fin du chant : la lecture repart du début', () async {
+      await open('S');
+      sound.advanceTo(const Duration(seconds: 252));
+      sound.finish();
+      await settle();
+      expect(now().finished, isTrue);
+      expect(now().playing, isFalse);
+      await player.toggle();
+      await settle();
+      expect(sound.position, Duration.zero);
+      expect(now().playing, isTrue);
+      expect(sound.playing, isTrue);
+    });
+
+    test('coupure : on reprend au même endroit', () async {
+      await open('S');
+      sound.advanceTo(const Duration(seconds: 90));
+      sound.cut();
+      expect(now().failed, isTrue);
+      sound.broken = true;
+      await player.retry();
+      expect(now().failed, isTrue);
+      sound.broken = false;
+      await player.retry();
+      await settle();
+      expect(sound.loaded.last, (file('sop'), const Duration(seconds: 90)));
+      expect(now().failed, isFalse);
+      expect(now().playing, isTrue);
+    });
+
+    test('deux voix touchées vite : seule la dernière joue', () async {
+      sound.slow = true;
+      final first = player.open(work, version, version.find('AUDIO', 'S')!);
+      await settle();
+      final second = player.chooseVoice('A');
+      await settle();
+      sound.waiting.last.complete();
+      await second;
+      await settle();
+      sound.waiting.first.completeError(Exception('interrompu'));
+      await first;
+      expect(now().audio.voice, 'A');
+      expect(now().failed, isFalse);
+      expect(now().playing, isTrue);
+    });
+  });
+
+  testWidgets('de la fiche au lecteur, puis au petit lecteur', (tester) async {
+    final sound = FakeSound();
+    final fake = FakeServer({
+      'GET works/': (_) => (200, page([song()])),
+      'GET works/w1/': (_) => (200, json),
+      'GET categories/': (_) => (200, <Object>[]),
+    });
+    await startApp(
+      tester,
+      fake,
+      MemoryStore({'intro_seen': '1'}),
+      sound: sound,
+    );
+    await tester.tap(find.text('Grâce infinie'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Écouter Soprano'));
+    await tester.pumpAndSettle();
+    expect(find.text('Soprano · Arrangement original'), findsOneWidget);
+    expect(find.text('Absente'), findsNWidgets(2));
+    expect(find.byTooltip('Pause'), findsOneWidget);
+
+    sound.advanceTo(const Duration(seconds: 45));
+    await tester.pumpAndSettle();
+    expect(find.text('0:45'), findsOneWidget);
+    await tester.tap(find.byTooltip('Avancer de 10 secondes'));
+    await tester.pumpAndSettle();
+    expect(find.text('0:55'), findsOneWidget);
+    await tester.drag(find.byType(Slider), const Offset(-400, 0));
+    await tester.pumpAndSettle();
+    expect(sound.position, Duration.zero);
+
+    await tester.tap(find.text('Alto'));
+    await tester.pumpAndSettle();
+    expect(sound.loaded.last.$1, file('alto'));
+
+    await tester.tap(find.byTooltip('Réduire le lecteur'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Retour'));
+    await tester.pumpAndSettle();
+    expect(find.text('Alto · Arrangement original'), findsOneWidget);
+    await tester.tap(find.byTooltip('Pause'));
+    await tester.pumpAndSettle();
+    expect(sound.playing, isFalse);
+    await tester.tap(find.byTooltip('Fermer le lecteur'));
+    await tester.pumpAndSettle();
+    expect(find.text('Alto · Arrangement original'), findsNothing);
+  });
+
+  for (final (name, size, scale) in [
+    ('grands caractères', const Size(320, 640), 1.6),
+    ('téléphone couché', const Size(568, 320), 1.0),
+  ]) {
+    testWidgets('$name : le lecteur ne déborde pas', (tester) async {
+      tester.platformDispatcher.textScaleFactorTestValue = scale;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      final fake = FakeServer({
+        'GET works/': (_) => (200, page([song()])),
+        'GET works/w1/': (_) => (200, json),
+        'GET categories/': (_) => (200, <Object>[]),
+      });
+      final sound = FakeSound();
+      await startApp(
+        tester,
+        fake,
+        MemoryStore({'intro_seen': '1'}),
+        size: size,
+        sound: sound,
+      );
+      await tester.ensureVisible(find.text('Grâce infinie'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Grâce infinie'));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.byTooltip('Écouter Soprano'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Écouter Soprano'));
+      await tester.pumpAndSettle();
+      sound.cut();
+      await tester.pumpAndSettle();
+      expect(find.text('Réessayer'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  testWidgets('les pages ne s’empilent pas en plusieurs exemplaires', (
+    tester,
+  ) async {
+    final server = FakeServer({
+      'GET works/': (_) => (200, page([json])),
+      'GET categories/': (_) => (200, <Object>[]),
+      'GET works/w1/': (_) => (200, json),
+    });
+    await startApp(tester, server, MemoryStore({'intro_seen': '1'}));
+    final router = GoRouter.of(tester.element(find.byType(Scaffold).first));
+    BuildContext here() => tester.element(find.byType(Scaffold).last);
+    Future<void> open(String path) async {
+      openPage(here(), path);
+      await tester.pumpAndSettle();
+    }
+
+    int stacked() => router.routerDelegate.currentConfiguration.matches.length;
+    await open('/song/w1');
+    // Deux appuis rapides sur le même bouton.
+    final context = here();
+    openPage(context, '/player');
+    openPage(context, '/player');
+    await tester.pumpAndSettle();
+    expect(stacked(), 3);
+    for (var i = 0; i < 3; i++) {
+      await open('/song/w1/lyrics/text');
+      expect(stacked(), 4);
+      await open('/player');
+      expect(stacked(), 3);
+    }
+    await open('/song/w1');
+    expect(stacked(), 2);
+    expect(find.byType(SongPage), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+}
