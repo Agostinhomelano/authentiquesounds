@@ -1,0 +1,361 @@
+import uuid
+
+import pytest
+import samples
+from django.db import IntegrityError, transaction
+
+from audit.models import AuditLog
+from contributions.models import Contribution, DuplicateCandidate, Report
+from library.models import Category, Resource, Status, VoicePart, Work
+from media.models import MediaFile
+
+pytestmark = pytest.mark.django_db
+API = "/api/v1/"
+
+
+@pytest.fixture
+def leader(make_user):
+    return make_user("dirigeant@exemple.cd", role="DIRIGEANT")
+
+
+@pytest.fixture
+def admin(make_user, as_user):
+    return as_user(make_user("admin@exemple.cd", role="ADMIN"))
+
+
+@pytest.fixture
+def send(leader, as_user):
+    def send(*contents, user=leader, key=None, **data):
+        if contents:
+            data["files"] = [samples.upload(c, f"f{i}") for i, c in enumerate(contents)]
+        return as_user(user).post(
+            f"{API}contributions/",
+            data,
+            format="multipart",
+            headers={"Idempotency-Key": str(key or uuid.uuid4())},
+        )
+
+    return send
+
+
+@pytest.fixture
+def song(send):
+    r = send(samples.wav(), kind="AUDIO", title="Grâce infinie", voice="A", author="Mbuyi")
+    assert r.status_code == 201, r.data
+    return r.data
+
+
+def lyrics(send, **data):
+    return send(kind="LYRICS", **{"text": "Ta grâce me porte\nEt je chante", **data})
+
+
+class TestPublish:
+    def test_new_song_is_online_at_once(self, song, api, church):
+        assert song["resource"]["status"] == "PUBLISHED"
+        work = api.get(f"{API}works/{song['work']}/").data
+        [version] = work["versions"]
+        assert version["is_original"] and work["audio"] == ["A"] and not work["has_lyrics"]
+        [resource] = version["resources"]
+        assert resource["scope"] == "PART" and resource["files"][0]["duration_ms"] == 1000
+        assert resource["contributor"] == {
+            "name": "Esther Kabongo",
+            "ministry": None,
+            "community": "Cité Verte",
+            "district": "Mont Ngafula",
+        }
+        assert "exemple.cd" not in str(work)
+
+    def test_lyrics_alone(self, send, api):
+        r = lyrics(send, title="Ma prière", language="Français")
+        assert r.status_code == 201
+        assert r.data["resource"]["files"] == [] and r.data["resource"]["scope"] == "FULL"
+        [work] = api.get(f"{API}works/?kind=LYRICS").data["results"]
+        assert work["has_lyrics"] and work["audio"] == [] and work["score"] == []
+
+    def test_one_published_lyrics_per_version(self, send, song):
+        assert lyrics(send, work=song["work"]).status_code == 201
+        r = lyrics(send, work=song["work"], text="Un autre texte")
+        assert r.status_code == 409 and r.data["code"] == "lyrics_exist"
+        r = lyrics(send, work=song["work"], text="Un autre texte", version_label="Lingala")
+        assert r.status_code == 201
+
+    def test_photo_pages_keep_their_order(self, send, song):
+        pages = [samples.image(color=c) for c in ("red", "blue", "green")]
+        r = send(*pages, kind="SCORE", work=song["work"])
+        files = r.data["resource"]["files"]
+        assert r.status_code == 201 and [f["page_no"] for f in files] == [1, 2, 3]
+        assert files[1]["sha256"] == MediaFile.objects.order_by("created_at")[2].sha256
+
+    @pytest.mark.parametrize("role, expected", [(None, 401), ("CHORISTE", 403)])
+    def test_only_leaders(self, api, make_user, as_user, role, expected):
+        client = as_user(make_user("x@exemple.cd", role=role)) if role else api
+        body = {"kind": "LYRICS", "title": "X", "text": "Y"}
+        r = client.post(
+            f"{API}contributions/", body, headers={"Idempotency-Key": str(uuid.uuid4())}
+        )
+        assert r.status_code == expected and Work.objects.count() == 0
+
+    def test_same_key_never_publishes_twice(self, send):
+        key = uuid.uuid4()
+        first = lyrics(send, title="Ma prière", key=key)
+        again = lyrics(send, title="Ma prière", key=key)
+        assert (first.status_code, again.status_code) == (201, 200)
+        assert first.data["id"] == again.data["id"] and Resource.objects.count() == 1
+
+    @pytest.mark.parametrize(
+        "content, data",
+        [
+            (None, {"kind": "AUDIO", "title": "X"}),
+            (samples.pdf(), {"kind": "AUDIO", "title": "X"}),
+            (samples.wav(), {"kind": "SCORE", "title": "X"}),
+            (samples.wav(), {"kind": "AUDIO", "title": "X", "text": "Y"}),
+            (samples.wav(), {"kind": "AUDIO"}),
+            (samples.wav(), {"kind": "AUDIO", "title": "X", "voice": "Z"}),
+            (None, {"kind": "LYRICS", "title": "X"}),
+            (None, {"kind": "LYRICS", "title": "X", "text": "   "}),
+            (None, {"kind": "LYRICS", "title": "X", "text": "Y", "voice": "A"}),
+            (samples.pdf(), {"kind": "LYRICS", "title": "X", "text": "Y"}),
+        ],
+    )
+    def test_incoherent_requests_leave_nothing(self, send, content, data):
+        r = send(*([content] if content else []), **data)
+        assert r.status_code == 400, r.data
+        assert Work.objects.count() == MediaFile.objects.count() == 0
+
+    def test_missing_key_and_foreign_version(self, send, song, leader, as_user):
+        body = {"kind": "LYRICS", "title": "X", "text": "Y"}
+        assert as_user(leader).post(f"{API}contributions/", body).status_code == 400
+        other = lyrics(send, title="Tout autre chant").data
+        r = lyrics(send, work=song["work"], version=other["resource"]["version"], text="Z")
+        assert r.status_code == 400 and "version" in r.data
+
+
+class TestDuplicates:
+    def test_identical_at_the_same_place_is_refused(self, send, song):
+        for choice in ({}, {"similar_choice": "DISTINCT"}):
+            r = send(samples.wav(), kind="AUDIO", work=song["work"], voice="A", **choice)
+            assert r.status_code == 409 and r.data["code"] == "already_published"
+            assert r.data["resource"] == song["resource"]["id"]
+
+    def test_similar_title_asks_before_creating(self, send, song):
+        data = dict(kind="SCORE", title="Grace infini")
+        r = send(samples.pdf(), **data)
+        assert r.status_code == 409 and r.data["code"] == "similar_found"
+        assert r.data["matches"][0]["work"] == song["work"]
+        assert Work.objects.count() == 1 and MediaFile.objects.count() == 1
+        r = send(samples.pdf(), **data, similar_choice="DISTINCT")
+        assert r.status_code == 201 and r.data["resource"]["status"] == "PUBLISHED"
+        assert DuplicateCandidate.objects.get().decision == "DISTINCT"
+
+    def test_identical_elsewhere_is_stored_once(self, send, song):
+        data = dict(kind="AUDIO", work=song["work"], voice="T")
+        assert send(samples.wav(), **data).status_code == 409
+        assert send(samples.wav(), **data, similar_choice="DISTINCT").status_code == 201
+        assert MediaFile.objects.count() == 1 and Resource.objects.count() == 2
+
+    def test_similar_search(self, leader, as_user, make_user, song):
+        url = f"{API}contributions/similar/?title=GRACE infinie"
+        [found] = as_user(leader).get(url).data
+        assert found["work"] == song["work"] and found["score"] == 1
+        assert as_user(make_user("c@exemple.cd")).get(url).status_code == 403
+
+    @pytest.fixture
+    def doubt(self, send, song):
+        r = send(samples.pdf(), kind="SCORE", title="Grace infini", similar_choice="UNSURE")
+        assert r.status_code == 201 and r.data["resource"]["status"] == "TO_REVIEW"
+        return r.data
+
+    def test_doubtful_stays_hidden_then_attached_then_undone(
+        self, doubt, song, admin, api, leader, as_user
+    ):
+        file = f"{API}resources/{doubt['resource']['id']}/files/1/"
+        assert api.get(f"{API}works/{doubt['work']}/").status_code == 404
+        assert api.get(file).status_code == 404 and as_user(leader).get(file).status_code == 200
+
+        [candidate] = admin.get(f"{API}duplicates/").data["results"]
+        url = f"{API}duplicates/{candidate['id']}/"
+        assert admin.post(f"{url}decide/", {"decision": "ATTACHED"}).status_code == 200
+        work = api.get(f"{API}works/{song['work']}/").data
+        assert work["score"] == ["FULL"] and work["version_count"] == 1
+        assert api.get(f"{API}works/{doubt['work']}/").status_code == 404
+        assert Work.objects.filter(pk=doubt["work"]).exists()  # rien n'est effacé
+        assert admin.post(f"{url}decide/", {"decision": "DISTINCT"}).status_code == 400
+
+        assert admin.post(f"{url}undo/").status_code == 200
+        resource = Resource.objects.get(pk=doubt["resource"]["id"])
+        assert str(resource.version.work_id) == doubt["work"]
+        assert resource.status == Status.TO_REVIEW
+        assert set(AuditLog.objects.values_list("action", flat=True)) == {
+            "duplicate",
+            "duplicate_undo",
+        }
+
+    def test_new_version_or_distinct(self, doubt, song, admin, api):
+        [candidate] = admin.get(f"{API}duplicates/").data["results"]
+        url = f"{API}duplicates/{candidate['id']}/"
+        assert admin.post(f"{url}decide/", {"decision": "NEW_VERSION"}).status_code == 400
+        body = {"decision": "NEW_VERSION", "label": "En sol"}
+        assert admin.post(f"{url}decide/", body).status_code == 200
+        assert api.get(f"{API}works/{song['work']}/").data["version_count"] == 2
+        admin.post(f"{url}undo/")
+        assert admin.post(f"{url}decide/", {"decision": "DISTINCT"}).status_code == 200
+        assert api.get(f"{API}works/{doubt['work']}/").status_code == 200
+
+    def test_undo_expires_after_30_days(self, doubt, admin):
+        from datetime import timedelta
+
+        candidate = DuplicateCandidate.objects.get()
+        url = f"{API}duplicates/{candidate.pk}/"
+        admin.post(f"{url}decide/", {"decision": "DISTINCT"})
+        candidate.refresh_from_db()
+        candidate.decided_at -= timedelta(days=31)
+        candidate.save()
+        assert admin.post(f"{url}undo/").status_code == 400
+
+    def test_status_cannot_bypass_the_decision(self, doubt, admin):
+        url = f"{API}resources/{doubt['resource']['id']}/status/"
+        body = {"status": "PUBLISHED", "reason": "ok"}
+        assert admin.post(url, body).status_code == 400
+
+
+class TestReading:
+    def test_search_and_filters(self, send, song, api, church):
+        lyrics(send, work=song["work"])
+        lyrics(send, title="Noël ensemble", text="Joie sur la terre")
+
+        def titles(query):
+            r = api.get(f"{API}works/?{query}")
+            assert r.status_code == 200, r.data
+            return [w["title"] for w in r.data["results"]]
+
+        assert titles("search=GRACE") == ["Grâce infinie"]
+        assert titles("search=mbuyi") == ["Grâce infinie"]
+        assert titles("search=joie terre") == ["Noël ensemble"]
+        assert titles("search=grace joie") == []
+        assert titles("kind=AUDIO&kind=LYRICS&voice=A") == ["Grâce infinie"]
+        assert titles("voice=S") == []
+        assert titles(f"district={church['ngafula'].id}") == ["Grâce infinie", "Noël ensemble"]
+        assert titles(f"district={church['lemba'].id}") == []
+        assert titles("ordering=recent")[0] == "Noël ensemble"
+        for bad in ("category=abc", "kind=VIDEO"):
+            assert api.get(f"{API}works/?{bad}").status_code == 400
+
+    def test_list_query_count_does_not_grow(self, send, api, django_assert_max_num_queries):
+        for title in ("Aube", "Berger", "Colombe", "Demeure", "Etoile"):
+            lyrics(send, title=title, text=title)
+        with django_assert_max_num_queries(6):
+            assert api.get(f"{API}works/").data["count"] == 5
+
+    def test_stream_ranges(self, song, api):
+        url, content = song["resource"]["files"][0]["url"], samples.wav()
+        full = api.get(url)
+        assert b"".join(full.streaming_content) == content
+        assert full["Accept-Ranges"] == "bytes" and full["Content-Type"] == "audio/wav"
+        size = len(content)
+        for asked, start, end in [
+            ("0-99", 0, 99),
+            ("100-", 100, size - 1),
+            ("-50", size - 50, size - 1),
+            (f"0-{size * 2}", 0, size - 1),
+        ]:
+            r = api.get(url, headers={"Range": f"bytes={asked}"})
+            assert r.status_code == 206
+            assert r["Content-Range"] == f"bytes {start}-{end}/{size}"
+            assert b"".join(r.streaming_content) == content[start : end + 1]
+        assert api.get(url, headers={"Range": f"bytes={size}-"}).status_code == 416
+        stale = {"Range": "bytes=0-9", "If-Range": '"ancien"'}
+        assert api.get(url, headers=stale).status_code == 200
+
+    def test_download_needs_an_account(self, song, api, make_user, as_user):
+        url = song["resource"]["files"][0]["url"] + "download/"
+        assert api.get(url).status_code == 401
+        r = as_user(make_user("c@exemple.cd")).get(url)
+        assert r.status_code == 200
+        assert r["Content-Disposition"] == 'attachment; filename="grace-infinie-alto.wav"'
+        r.close()
+
+    def test_voices_and_categories(self, api, admin):
+        assert [v["code"] for v in api.get(f"{API}voices/").data] == ["S", "A", "T", "B"]
+        category = Category.objects.get(label="Noël")
+        assert api.patch(f"{API}categories/{category.pk}/", {}).status_code == 401
+        r = admin.patch(f"{API}categories/{category.pk}/", {"is_hidden": True})
+        assert r.status_code == 200
+        assert "Noël" not in [c["label"] for c in api.get(f"{API}categories/").data]
+        assert admin.post(f"{API}categories/", {"label": "LOUANGES"}).status_code == 400
+
+
+class TestModeration:
+    def test_edit_own_only(self, send, make_user, as_user, leader, admin):
+        r = lyrics(send, title="Ma prière")
+        url = f"{API}resources/{r.data['resource']['id']}/"
+        other = as_user(make_user("autre@exemple.cd", role="DIRIGEANT"))
+        assert other.patch(url, {"text": "Pirate"}).status_code == 403
+        assert as_user(leader).patch(url, {"text": " "}).status_code == 400
+        assert as_user(leader).patch(url, {"text": "Corrigé"}).data["text"] == "Corrigé"
+        assert admin.patch(url, {"language": "Lingala"}).data["language"] == "Lingala"
+        ignored = as_user(leader).patch(url, {"status": "HIDDEN"})
+        assert ignored.data["status"] == "PUBLISHED"
+        leader.role = "CHORISTE"
+        leader.save()
+        assert as_user(leader).patch(url, {"text": "Encore"}).status_code == 403
+        assert AuditLog.objects.filter(action="edit").count() == 2
+
+    def test_text_is_only_for_lyrics(self, song, leader, as_user):
+        url = f"{API}resources/{song['resource']['id']}/"
+        assert as_user(leader).patch(url, {"text": "X"}).status_code == 400
+
+    def test_hide_and_republish(self, song, admin, api, leader, as_user):
+        url = f"{API}resources/{song['resource']['id']}/status/"
+        body = {"status": "HIDDEN", "reason": "Mauvaise prise"}
+        assert as_user(leader).post(url, body).status_code == 403
+        assert admin.post(url, {"status": "HIDDEN"}).status_code == 400
+        assert admin.post(url, body).status_code == 200
+        assert api.get(f"{API}works/").data["count"] == 0
+        assert api.get(song["resource"]["files"][0]["url"]).status_code == 404
+        assert admin.post(url, {**body, "status": "PUBLISHED"}).status_code == 200
+        assert admin.post(url, {**body, "status": "PROCESSING"}).status_code == 400
+        assert AuditLog.objects.filter(action="status").count() == 2
+
+    def test_republishing_lyrics_respects_the_rule(self, send, song, admin):
+        first = lyrics(send, work=song["work"]).data["resource"]["id"]
+        url = f"{API}resources/{first}/status/"
+        admin.post(url, {"status": "HIDDEN", "reason": "Fautes"})
+        assert lyrics(send, work=song["work"], text="Texte juste").status_code == 201
+        r = admin.post(url, {"status": "PUBLISHED", "reason": "Retour"})
+        assert r.status_code == 409 and r.data["code"] == "lyrics_exist"
+
+    def test_reports(self, song, api, make_user, as_user, admin):
+        url = f"{API}resources/{song['resource']['id']}/report/"
+        member = as_user(make_user("c@exemple.cd"))
+        assert api.post(url, {"reason": "Son coupé"}).status_code == 401
+        for _ in range(2):
+            assert member.post(url, {"reason": "Son coupé"}).status_code == 201
+        assert member.get(f"{API}reports/").status_code == 403
+        [item] = admin.get(f"{API}reports/").data["results"]
+        assert admin.post(f"{API}reports/{item['id']}/resolve/").status_code == 200
+        assert admin.get(f"{API}reports/").data["count"] == 0 and Report.objects.count() == 1
+
+    def test_my_publications(self, song, leader, as_user, make_user):
+        assert as_user(leader).get(f"{API}contributions/").data["count"] == 1
+        other = as_user(make_user("autre@exemple.cd", role="DIRIGEANT"))
+        assert other.get(f"{API}contributions/").data["count"] == 0
+        assert Contribution.objects.count() == 1
+
+
+def test_database_refuses_incoherent_rows(song, leader):
+    version = Resource.objects.get().version
+    base = dict(version=version, contributor=leader)
+    for bad in (
+        dict(kind="LYRICS"),
+        dict(kind="AUDIO", text="X"),
+        dict(kind="LYRICS", text="X", voice=VoicePart.objects.first()),
+    ):
+        with pytest.raises(IntegrityError), transaction.atomic():
+            Resource.objects.create(**base, **bad)
+
+
+def test_django_admin_pages(client, make_user, song):
+    client.force_login(make_user("admin@exemple.cd", role="ADMIN"))
+    for page in ("library/work", "library/resource", "library/category", "audit/auditlog"):
+        assert client.get(f"/admin/{page}/", {"q": "Grâce"}, secure=True).status_code == 200
+    assert client.get(f"/admin/library/work/{song['work']}/change/", secure=True).status_code == 200

@@ -14,8 +14,9 @@ PASSWORD = "Violon-et-basse-42"
 
 
 @pytest.fixture(autouse=True)
-def fast_and_isolated(settings):
+def fast_and_isolated(settings, tmp_path):
     settings.PASSWORD_HASHERS = ["django.contrib.auth.hashers.MD5PasswordHasher"]
+    settings.MEDIA_ROOT = str(tmp_path)
     cache.clear()  # compteurs de limitation
 
 

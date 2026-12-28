@@ -1,6 +1,6 @@
 # Backend Authentic Sounds
 
-API Django : comptes, rôles et structures de l'Église. La bibliothèque musicale vient ensuite.
+API Django : comptes, rôles, structures de l'Église, bibliothèque musicale, publication et modération.
 
 ## Installer
 
@@ -35,9 +35,17 @@ uv run ruff check .
 | `common` | Identifiants UUIDv7, base des tables synchronisées, permissions |
 | `organizations` | Champs, districts, bergeries, communautés, ministères |
 | `accounts` | Membres, codes e-mail, connexion, rôles |
+| `library` | Chants, versions, voix, audios, partitions et paroles : recherche et lecture |
+| `media` | Contrôle des fichiers, stockage par empreinte, envoi avec reprise |
+| `contributions` | Publication, doublons possibles, signalements |
+| `audit` | Journal des décisions |
 | `tests` | Tests de tous les modules |
 
 `accounts/services.py` contient les règles des comptes. L'API et `/admin/` passent toutes les deux par lui pour changer un rôle.
+
+`contributions/services.py` contient les règles de publication et de modération. Rien n'est jamais effacé ni fusionné sans la décision d'une personne.
+
+Les fichiers musicaux vont dans `storage/` (variable `MEDIA_ROOT`), hors de Git. Ce dossier doit être sauvegardé avec la base.
 
 ## Points d'entrée
 
@@ -56,10 +64,32 @@ Préfixe : `/api/v1/`
 | POST `users/{id}/role/` | administrateur | Change un rôle, motif obligatoire |
 | GET `fields/`, `districts/`, `flocks/`, `communities/`, `ministries/` | tous | Listes de l'inscription |
 | POST, PATCH sur ces listes | administrateur | Crée, modifie, archive |
+| GET `works/`, `works/{id}/`, `voices/`, `categories/` | tous | Recherche, fiche d'un chant, listes |
+| GET `resources/{id}/files/{page}/` | tous | Écouter ou lire en ligne |
+| GET `resources/{id}/files/{page}/download/` | membre | Télécharger |
+| GET, POST `contributions/` | dirigeant | Ses publications, en envoyer une |
+| GET `contributions/similar/?title=` | dirigeant | Chants au titre proche |
+| PATCH `resources/{id}/` | dirigeant (les siennes), administrateur | Corriger nom, interprètes, paroles |
+| POST `resources/{id}/report/` | membre | Signaler |
+| POST `resources/{id}/status/` | administrateur | Masquer, archiver, republier, motif obligatoire |
+| GET `reports/`, POST `reports/{id}/resolve/` | administrateur | Signalements |
+| GET `duplicates/`, POST `duplicates/{id}/decide/` ou `undo/` | administrateur | Doublons, annulables 30 jours |
+
+### Publier
+
+Envoi `multipart/form-data` avec l'en-tête `Idempotency-Key` (un UUID gardé pour chaque nouvel essai). Un envoi contient un seul contenu : un audio, une partition ou des paroles. Réponses 409 à traiter dans l'application :
+
+| `code` | Sens | Suite |
+|---|---|---|
+| `already_published` | Même contenu, même version, même voix | Ouvrir l'existant |
+| `similar_found` | Titre proche ou contenu identique ailleurs | Rattacher, ou renvoyer avec `similar_choice` = `DISTINCT` ou `UNSURE` |
+| `lyrics_exist` | La version a déjà des paroles publiées | Les modifier ou créer une version |
 
 ## Limites connues
 
-- PostgreSQL est prévu en production, mais les tests n'ont tourné que sur SQLite.
+- Sans `DATABASE_URL`, le backend utilise SQLite, pratique pour essayer. PostgreSQL reste la référence : les tests passent sur les deux.
 - La règle « une bergerie et sa communauté sont dans le même district » est vérifiée par Django, pas encore par la base elle-même.
 - Les e-mails partent pendant la requête. Une mesure fine du temps de réponse pourrait donc révéler si une adresse a un compte. L'envoi passera en tâche de fond avec Celery.
 - Les compteurs de limitation par adresse IP sont en mémoire, propres à chaque processus. Il faudra Redis en production.
+- Un envoi coupé recommence depuis le début : la reprise au milieu d'un fichier viendra avec la phase hors ligne.
+- La taille totale d'une requête sera à limiter aussi sur le serveur web, avant Django.

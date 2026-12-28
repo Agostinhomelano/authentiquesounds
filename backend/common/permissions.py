@@ -13,3 +13,13 @@ class IsAdministrator(BasePermission):
 class IsAdministratorOrReadOnly(IsAdministrator):
     def has_permission(self, request, view):
         return request.method in SAFE_METHODS or super().has_permission(request, view)
+
+
+class IsLeader(BasePermission):
+    """Dirigeant ou administrateur."""
+
+    message = "Seul un dirigeant peut publier."
+
+    def has_permission(self, request, view):
+        user = request.user
+        return bool(user.is_authenticated and user.can_publish)

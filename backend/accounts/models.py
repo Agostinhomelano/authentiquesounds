@@ -115,6 +115,10 @@ class User(AbstractBaseUser, SyncedModel):
     def is_administrator(self):
         return self.is_active and self.role == Role.ADMIN
 
+    @property
+    def can_publish(self):
+        return self.is_active and self.role in (Role.DIRIGEANT, Role.ADMIN)
+
     # L'administration Django s'ouvre avec le rôle : une seule source de vérité.
     @property
     def is_staff(self):

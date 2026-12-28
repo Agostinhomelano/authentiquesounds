@@ -25,6 +25,10 @@ INSTALLED_APPS = [
     "drf_spectacular",
     "organizations",
     "accounts",
+    "audit",
+    "media",
+    "library",
+    "contributions",
 ]
 
 MIDDLEWARE = [
@@ -61,6 +65,9 @@ USE_I18N = True
 USE_TZ = True
 STATIC_URL = "static/"
 STATIC_ROOT = BASE_DIR / "staticfiles"
+
+# Fichiers musicaux. Aucune adresse directe : Django vérifie les droits avant chaque envoi.
+MEDIA_ROOT = env("MEDIA_ROOT", default=str(BASE_DIR / "storage"))
 
 # Comptes
 AUTH_USER_MODEL = "accounts.User"
@@ -102,7 +109,11 @@ SPECTACULAR_SETTINGS = {
     "DESCRIPTION": "Bibliothèque musicale de l'Église Nouvelle Apostolat Authentique (ENAA).",
     "VERSION": "1.0.0",
     "SERVE_INCLUDE_SCHEMA": False,
-    "ENUM_NAME_OVERRIDES": {"RoleEnum": "accounts.models.Role"},
+    "ENUM_NAME_OVERRIDES": {
+        "RoleEnum": "accounts.models.Role",
+        "ResourceStatusEnum": "library.models.Status",
+        "ResourceKindEnum": "library.models.Kind",
+    },
 }
 
 _private, _public = load_jwt_keys(
