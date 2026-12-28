@@ -1,0 +1,36 @@
+name: authentic_sounds
+description: "Les chants de l'Église Nouvelle Apostolat Authentique."
+publish_to: 'none'
+version: 0.1.0+1
+
+environment:
+  sdk: ^3.14.4
+
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_riverpod: ^3.5.0
+  flutter_secure_storage: ^11.2.0
+  flutter_svg: ^2.6.0
+  go_router: ^18.2.1
+  http: ^1.7.0
+  material_ui: ^1.1.0
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/art/
+    - assets/fonts/Figtree-OFL.txt
+    - assets/fonts/Gloock-OFL.txt
+  fonts:
+    - family: Figtree
+      fonts:
+        - asset: assets/fonts/Figtree.ttf
+    - family: Gloock
+      fonts:
+        - asset: assets/fonts/Gloock.ttf

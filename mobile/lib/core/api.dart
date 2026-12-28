@@ -1,0 +1,235 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:http/http.dart' as http;
+
+/// Adresse du serveur. Se change au lancement avec --dart-define=API_URL=https://…
+/// Dans Chrome, elle reste vide : web_dev_config.yaml relaie /api vers Django.
+const _configured = String.fromEnvironment('API_URL');
+String get apiUrl => _configured.isNotEmpty || kIsWeb
+    ? _configured
+    : 'http://10.0.2.2:8000'; // l'ordinateur, vu de l'émulateur Android
+
+class ApiException implements Exception {
+  const ApiException(
+    this.message, {
+    this.status,
+    this.code,
+    this.fields = const {},
+    this.data = const {},
+  });
+
+  /// Le serveur n'a pas répondu.
+  static const offline = ApiException(
+    'Pas de connexion au serveur. Vérifie ton réseau.',
+  );
+
+  final String message;
+  final int? status;
+  final String? code;
+
+  /// Erreurs par champ, pour les afficher au bon endroit.
+  final Map<String, String> fields;
+  final Map<String, dynamic> data;
+
+  bool get isOffline => status == null;
+
+  factory ApiException.from(int status, String text) {
+    Object? json;
+    try {
+      json = jsonDecode(text);
+    } on FormatException {
+      json = null;
+    }
+    if (status == 429) {
+      return ApiException('Trop d’essais. Attends un peu.', status: status);
+    }
+    if (json is! Map<String, dynamic>) {
+      final first = json is List && json.isNotEmpty ? '${json.first}' : null;
+      return ApiException(
+        first ?? 'Le serveur a rencontré un problème.',
+        status: status,
+      );
+    }
+    final fields = <String, String>{
+      for (final MapEntry(:key, :value) in json.entries)
+        if (key != 'detail' && key != 'code' && value is List)
+          key: value.join(' '),
+      if (json['code'] is List) 'code': (json['code'] as List).join(' '),
+      // DRF rend parfois un texte seul au lieu d'une liste.
+      if (json['code'] is String && json['detail'] == null)
+        'code': json['code'] as String,
+    };
+    final detail = json['detail'];
+    return ApiException(
+      detail is String
+          ? detail
+          : fields['non_field_errors'] ??
+                (fields.isEmpty
+                    ? 'Le serveur a rencontré un problème.'
+                    : 'Vérifie les champs signalés.'),
+      status: status,
+      code: detail != null && json['code'] is String
+          ? json['code'] as String
+          : null,
+      fields: fields,
+      data: json,
+    );
+  }
+
+  @override
+  String toString() => message;
+}
+
+/// Petites valeurs privées, dans le stockage chiffré du téléphone.
+class SecretStore {
+  const SecretStore();
+
+  static const _storage = FlutterSecureStorage();
+
+  Future<String?> read(String key) => _storage.read(key: key);
+  Future<void> write(String key, String value) =>
+      _storage.write(key: key, value: value);
+  Future<void> delete(String key) => _storage.delete(key: key);
+}
+
+/// Parle à l'API et renouvelle la session quand le jeton d'accès expire.
+class ApiClient {
+  ApiClient(this._http, this._store);
+
+  static const _refreshKey = 'refresh_token';
+  static const _timeout = Duration(seconds: 20);
+
+  final http.Client _http;
+  final SecretStore _store;
+  String? _access;
+  Future<bool>? _refreshing;
+
+  /// Prévient la session que le serveur l'a refusée.
+  VoidCallback? onSessionLost;
+
+  Future<bool> get hasSession async => await _store.read(_refreshKey) != null;
+
+  Future<void> saveTokens(Map<String, dynamic> tokens) async {
+    // Le nouveau jeton est gardé avant tout usage : l'ancien ne marche plus.
+    await _store.write(_refreshKey, tokens['refresh'] as String);
+    _access = tokens['access'] as String;
+  }
+
+  Future<void> clearTokens() async {
+    _access = null;
+    await _store.delete(_refreshKey);
+  }
+
+  Future<void> logout() async {
+    final refresh = await _store.read(_refreshKey);
+    await clearTokens();
+    if (refresh == null) return;
+    try {
+      await post('auth/logout/', {'refresh': refresh}, public: true);
+    } on ApiException {
+      // Hors ligne, la session est quand même fermée sur ce téléphone.
+    }
+  }
+
+  Future<dynamic> get(String path, [Map<String, dynamic>? query]) =>
+      _send('GET', path, query: query);
+
+  /// `public` : adresse de connexion, à appeler sans jeton.
+  Future<dynamic> post(
+    String path,
+    Map<String, dynamic> json, {
+    bool public = false,
+  }) => _send('POST', path, json: json, public: public);
+
+  Future<dynamic> _send(
+    String method,
+    String path, {
+    Map<String, dynamic>? query,
+    Map<String, dynamic>? json,
+    bool public = false,
+  }) async {
+    if (!public && _access == null && await hasSession) await _refresh();
+    final used = _access;
+    var response = await _raw(method, path, query, json, public ? null : used);
+    if (response.statusCode == 401 && !public && used != null) {
+      // Un autre appel a peut-être déjà renouvelé le jeton entre-temps.
+      if (_access == used) await _refresh();
+      response = await _raw(method, path, query, json, _access);
+    }
+    final text = utf8.decode(response.bodyBytes);
+    if (response.statusCode >= 400) {
+      throw ApiException.from(response.statusCode, text);
+    }
+    return text.isEmpty ? null : jsonDecode(text);
+  }
+
+  Future<http.Response> _raw(
+    String method,
+    String path,
+    Map<String, dynamic>? query,
+    Map<String, dynamic>? json,
+    String? token,
+  ) async {
+    var uri = Uri.parse('$apiUrl/api/v1/$path');
+    if (query != null && query.isNotEmpty) {
+      uri = uri.replace(queryParameters: query);
+    }
+    final request = http.Request(method, uri);
+    if (token != null) request.headers['Authorization'] = 'Bearer $token';
+    if (json != null) {
+      request.headers['Content-Type'] = 'application/json';
+      request.body = jsonEncode(json);
+    }
+    try {
+      return await http.Response.fromStream(
+        await _http.send(request).timeout(_timeout),
+      ).timeout(_timeout);
+    } on http.ClientException {
+      throw ApiException.offline;
+    } on TimeoutException {
+      throw ApiException.offline;
+    }
+  }
+
+  /// Un seul renouvellement à la fois : chaque jeton ne sert qu'une fois.
+  Future<bool> _refresh() =>
+      _refreshing ??= _doRefresh().whenComplete(() => _refreshing = null);
+
+  Future<bool> _doRefresh() async {
+    final refresh = await _store.read(_refreshKey);
+    if (refresh == null) return false;
+    final response = await _raw('POST', 'auth/refresh/', null, {
+      'refresh': refresh,
+    }, null);
+    if (response.statusCode == 200) {
+      await saveTokens(
+        jsonDecode(utf8.decode(response.bodyBytes)) as Map<String, dynamic>,
+      );
+      return true;
+    }
+    if (response.statusCode == 401) {
+      await clearTokens();
+      onSessionLost?.call();
+      return false;
+    }
+    throw ApiException.from(
+      response.statusCode,
+      utf8.decode(response.bodyBytes),
+    );
+  }
+}
+
+final secretStoreProvider = Provider((ref) => const SecretStore());
+final httpClientProvider = Provider<http.Client>((ref) {
+  final client = http.Client();
+  ref.onDispose(client.close);
+  return client;
+});
+final apiProvider = Provider(
+  (ref) =>
+      ApiClient(ref.watch(httpClientProvider), ref.watch(secretStoreProvider)),
+);

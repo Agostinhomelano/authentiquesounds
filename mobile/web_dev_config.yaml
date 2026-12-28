@@ -1,0 +1,7 @@
+# Chrome, en développement : les appels à l'API passent par Flutter jusqu'à Django.
+# Le navigateur voit une seule adresse, donc aucun réglage CORS n'est nécessaire.
+server:
+  port: 8080
+  proxy:
+    - target: "http://localhost:8000/"
+      prefix: "/api/"
