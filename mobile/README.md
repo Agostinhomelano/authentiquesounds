@@ -33,7 +33,10 @@ flutter test
 | `lib/app.dart` | Navigation et barre du bas |
 | `lib/core` | Couleurs, composants, icônes, liaison avec l'API |
 | `lib/features/auth` | Présentation, connexion, inscription, code e-mail |
-| `lib/features/library` | Accueil, bibliothèque, recherche, fiche, paroles |
+| `lib/features/library` | Accueil, bibliothèque, recherche, fiche, images, paroles, partitions |
+| `lib/features/lists` | Playlists et activités |
+| `lib/features/update` | Nouvelle version de l'application |
+| `lib/features/admin` | Paroles corrigées, pour l'administrateur |
 | `lib/features/downloads` | File de téléchargement, limite d'espace, Wi-Fi uniquement |
 | `lib/features/profile` | Profil et déconnexion |
 | `assets/art` | Emblème et pochettes des maquettes |
@@ -46,9 +49,17 @@ Les écrans lisent toujours les chants dans la base du téléphone, jamais direc
 
 ## Téléchargements
 
-`features/downloads/downloads.dart` télécharge un fichier à la fois vers un « .part », reprend au même octet après une coupure et contrôle l'empreinte avant de le rendre disponible. Le réseau et l'espace libre viennent de `DevicePlugin.kt`, sans module extérieur. Application fermée, la file attend la réouverture. Seuls les audios se téléchargent : les partitions suivront avec leur lecteur.
+`features/downloads/downloads.dart` télécharge un fichier à la fois vers un « .part », reprend au même octet après une coupure et contrôle l'empreinte avant de le rendre disponible. Le réseau et l'espace libre viennent de `DevicePlugin.kt`, sans module extérieur. Application fermée, la file attend la réouverture. Chaque audio et chaque partition se télécharge seul ou avec le reste. Le réseau mobile sert aussi, sauf si « Wi-Fi uniquement » est activé.
 
 `flutter test --dart-define=CAPTURES=true test/downloads_pages_test.dart` range des images de ces écrans dans `build/captures`.
+
+## Publier une nouvelle version
+
+1. Augmenter les deux numéros de `version` dans `pubspec.yaml` (par exemple `0.3.0+3`).
+2. Dans `mobile` : `python tool/build_apk.py http://10.176.12.116:8090` (l'adresse du serveur).
+3. Dans `backend` : `python manage.py publish_app ../mobile/build/app/outputs/apk/release --notes "Ce qui change"`.
+
+Les téléphones l'annoncent à l'ouverture de l'application, sur l'accueil et dans les paramètres. `features/update/update.dart` télécharge le fichier avec l'accord de l'usager, contrôle son empreinte, puis ouvre l'installateur d'Android. Android refuse une version signée avec une autre clé que celle déjà installée.
 
 ## Dépendances
 
@@ -60,6 +71,7 @@ Les écrans lisent toujours les chants dans la base du téléphone, jamais direc
 | `flutter_secure_storage` | Garde la session chiffrée sur le téléphone |
 | `crypto` | Contrôle l'empreinte SHA-256 des fichiers téléchargés |
 | `drift`, `path_provider` | Base du téléphone : fiches et paroles sans réseau |
+| `image_picker` | Choisir la photo d'un chant |
 | `flutter_svg` | Icônes, emblème et pochettes dessinés dans les maquettes |
 
 `drift_dev` et `build_runner` servent seulement au développement. Après un changement dans `lib/core/storage/database.dart`, relancer `dart run build_runner build`. Une table modifiée demande aussi d'augmenter `schemaVersion` et d'écrire la migration.
@@ -69,5 +81,5 @@ Les polices Figtree et Gloock sont dans l'application, sous licence OFL. Elles m
 ## Limites connues
 
 - Fiches et paroles marchent sans réseau. Un audio téléchargé aussi ; sinon il vient d'Internet.
-- Le lecteur de partitions n'est pas encore branché.
-- La version publiée devra être signée avec une vraie clé, à créer avant la mise en ligne.
+- Le lecteur de partitions utilise le `PdfRenderer` d'Android : il ne marche pas dans Chrome.
+- L'APK est encore signé avec la clé d'essai de ce PC. La vraie clé est à créer avant de donner l'application aux membres : en changer ensuite oblige chacun à désinstaller.

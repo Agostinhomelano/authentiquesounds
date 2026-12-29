@@ -10,6 +10,7 @@ class Member {
 
   final Map<String, dynamic> json;
 
+  String get id => json['id'] as String;
   String get firstName => json['prenom'] as String;
   String get fullName => [
     json['prenom'],
@@ -24,6 +25,7 @@ class Member {
     _ => 'Choriste',
   };
   bool get isAdministrator => json['role'] == 'ADMIN';
+  bool get canPublish => isAdministrator || json['role'] == 'DIRIGEANT';
   String? get ministry =>
       (json['ministry'] as Map<String, dynamic>?)?['label'] as String?;
   Map<String, dynamic>? get community =>

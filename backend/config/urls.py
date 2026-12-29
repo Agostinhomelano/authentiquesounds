@@ -10,8 +10,10 @@ admin.site.index_title = "Administration"
 api = [
     path("", include("accounts.urls")),
     path("", include("organizations.urls")),
+    path("", include("media.urls")),
     path("", include("library.urls")),
     path("", include("contributions.urls")),
+    path("", include("playlists.urls")),
     path("schema/", SpectacularAPIView.as_view(permission_classes=[AllowAny]), name="schema"),
     path("docs/", SpectacularSwaggerView.as_view(permission_classes=[AllowAny]), name="docs"),
 ]

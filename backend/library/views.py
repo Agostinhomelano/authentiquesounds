@@ -69,7 +69,7 @@ def works():
     )
     return (
         Work.objects.published()
-        .select_related("category")
+        .select_related("category", "cover")
         .prefetch_related(Prefetch("versions", queryset=versions))
     )
 
@@ -183,6 +183,17 @@ class WorkChangesView(APIView):
             "removed": [row.work_id for row in page if row.work_id not in visible],
         }
         return Response(serializers.ChangesSerializer(data).data)
+
+
+@extend_schema(responses={(200, "image/jpeg"): OpenApiTypes.BINARY})
+class WorkCoverView(APIView):
+    permission_classes = [AllowAny]
+
+    def get(self, request, pk):
+        work = Work.objects.published().select_related("cover").filter(pk=pk).first()
+        if work is None or work.cover is None:
+            raise NotFound
+        return serve(request, work.cover, "image.jpg")
 
 
 @extend_schema(responses={(200, "application/octet-stream"): OpenApiTypes.BINARY})

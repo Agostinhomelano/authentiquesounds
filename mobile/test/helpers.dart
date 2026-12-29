@@ -8,6 +8,7 @@ import 'package:authentic_sounds/core/device.dart';
 import 'package:authentic_sounds/core/storage/database.dart';
 import 'package:authentic_sounds/features/downloads/downloads.dart';
 import 'package:authentic_sounds/features/player/sound.dart';
+import 'package:authentic_sounds/features/library/covers.dart';
 import 'package:authentic_sounds/features/library/models.dart';
 import 'package:drift/drift.dart' show QueryExecutor, driftRuntimeOptions;
 import 'package:drift/native.dart';
@@ -107,6 +108,11 @@ class FakeSound extends Sound {
   Future<void> dispose() async {}
 }
 
+/// Image PNG d'un point.
+final onePixel = base64Decode(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+);
+
 class FakeDevice extends Device {
   FakeDevice([this.directory]);
 
@@ -122,6 +128,28 @@ class FakeDevice extends Device {
   Future<int> freeSpace() async => free;
   @override
   Future<Directory> folder() async => directory!;
+  @override
+  Future<int> pdfPages(String path) async => 3;
+  @override
+  Future<Uint8List> pdfPicture(String path, int page, int width) async {
+    drawn.add(page);
+    return onePixel;
+  }
+
+  @override
+  Future<({String name, int build})> version() async =>
+      (name: '0.2.0', build: 2);
+  @override
+  Future<Directory> updates() async =>
+      Directory('${directory!.path}/updates').create();
+  @override
+  Future<void> install(String path) async => installs.add(path);
+
+  /// Fichiers donnés à l'installateur.
+  final installs = <String>[];
+
+  /// Pages demandées au téléphone.
+  final drawn = <int>[];
 }
 
 /// Fausse file : montre l'état voulu et retient les ordres reçus.
@@ -199,6 +227,7 @@ class FakeServer {
     final route = routes['${request.method} $path'];
     final (status, body) =
         route?.call(request) ?? (404, {'detail': 'Introuvable : $path'});
+    if (body is Uint8List) return http.Response.bytes(body, status);
     return http.Response.bytes(
       body == null ? [] : utf8.encode(jsonEncode(body)),
       status,
@@ -237,6 +266,7 @@ Map<String, dynamic> resource(
   String? voice,
   String text = '',
   String? sync,
+  String translation = '',
 }) => {
   'id': id,
   'version': 'v1',
@@ -257,6 +287,8 @@ Map<String, dynamic> resource(
             (int.tryParse(voice.substring(1)) ?? 0),
   'text': text,
   'language': text.isEmpty ? '' : 'Français',
+  'translation': translation,
+  'translation_language': translation.isEmpty ? '' : 'Français',
   'sync_group_id': sync,
   'published_at': '2026-12-28T10:00:00Z',
   'files': text.isNotEmpty
@@ -341,6 +373,7 @@ Future<void> startApp(
   QueryExecutor? memory,
   FakeDevice? device,
   DownloadsController? downloads,
+  Future<Uint8List?> Function()? picture,
 }) async {
   driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
   final database = AppDatabase(memory ?? NativeDatabase.memory());
@@ -354,6 +387,7 @@ Future<void> startApp(
       overrides: [
         soundProvider.overrideWithValue(sound ?? FakeSound()),
         deviceProvider.overrideWithValue(device ?? FakeDevice()),
+        if (picture != null) picturePickerProvider.overrideWithValue(picture),
         if (downloads != null) downloadsProvider.overrideWith(() => downloads),
         databaseProvider.overrideWithValue(database),
         secretStoreProvider.overrideWithValue(store),

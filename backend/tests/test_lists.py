@@ -1,0 +1,91 @@
+import uuid
+
+import pytest
+
+from library.models import Kind, Resource, Status, Work, WorkVersion
+from playlists.models import SongList
+
+pytestmark = pytest.mark.django_db
+URL = "/api/v1/lists/"
+
+
+@pytest.fixture
+def leader(make_user):
+    return make_user("dirigeant@exemple.cd", role="DIRIGEANT")
+
+
+@pytest.fixture
+def songs(leader):
+    def song(title):
+        version = WorkVersion.objects.create(work=Work.objects.create(title=title))
+        Resource.objects.create(
+            version=version,
+            kind=Kind.LYRICS,
+            text="La",
+            contributor=leader,
+            status=Status.PUBLISHED,
+        )
+        return str(version.work_id)
+
+    return [song(f"Chant {i}") for i in range(3)]
+
+
+def test_member_keeps_a_private_playlist(as_user, make_user, songs, api):
+    esther = as_user(make_user("esther@exemple.cd"))
+    r = esther.post(URL, {"title": "Je prépare", "works": songs[:2]}, format="json")
+    assert r.status_code == 201, r.data
+    assert r.data["works"] == songs[:2] and r.data["mine"] and r.data["kind"] == "PLAYLIST"
+    one = f"{URL}{r.data['id']}/"
+
+    for _ in range(2):  # recommencer après une coupure ne double pas
+        r = esther.put(f"{one}works/{songs[2]}/")
+        assert r.status_code == 200 and r.data["works"] == songs
+    assert esther.delete(f"{one}works/{songs[0]}/").data["works"] == songs[1:]
+    r = esther.patch(one, {"title": "Prêts", "works": songs[::-1]}, format="json")
+    assert r.data["title"] == "Prêts" and r.data["works"] == songs[::-1]
+    assert esther.get(URL).data[0]["works"] == songs[::-1]
+
+    other = as_user(make_user("autre@exemple.cd"))
+    assert other.get(URL).data == [] and other.get(one).status_code == 404
+    assert other.patch(one, {"title": "X"}).status_code == 404
+    assert other.put(f"{one}works/{songs[0]}/").status_code == 404
+    assert other.delete(one).status_code == 404
+    assert api.get(URL).status_code == 401
+    assert esther.delete(one).status_code == 204 and SongList.objects.count() == 0
+
+
+def test_leader_shares_an_activity(as_user, make_user, leader, songs):
+    concert = {"kind": "ACTIVITY", "title": "Concert", "date": "2027-01-03", "works": songs}
+    esther = as_user(make_user("esther@exemple.cd"))
+    # Un choriste a ses activités, mais ne les impose pas à tous.
+    assert esther.post(URL, concert, format="json").status_code == 201
+    assert esther.post(URL, {**concert, "is_shared": True}, format="json").status_code == 400
+    boss = as_user(leader)
+    one = boss.post(URL, {**concert, "is_shared": True}, format="json").data
+    shared = [row for row in esther.get(URL).data if not row["mine"]]
+    assert [row["id"] for row in shared] == [one["id"]]
+    assert shared[0]["owner"] == "Esther Kabongo" and shared[0]["works"] == songs
+    assert esther.patch(f"{URL}{one['id']}/", {"title": "X"}).status_code == 404
+    assert esther.put(f"{URL}{one['id']}/works/{songs[0]}/").status_code == 404
+    boss.patch(f"{URL}{one['id']}/", {"is_shared": False}, format="json")
+    assert all(row["mine"] for row in esther.get(URL).data)
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"title": ""},
+        {"date": "2027-01-03"},
+        {"is_shared": True},
+        {"works": [str(uuid.uuid4())]},
+        {"kind": "X"},
+    ],
+)
+def test_incoherent_lists(as_user, leader, change):
+    r = as_user(leader).post(URL, {"title": "Ma liste", **change}, format="json")
+    assert r.status_code == 400 and SongList.objects.count() == 0
+
+
+def test_same_song_once(as_user, leader, songs):
+    r = as_user(leader).post(URL, {"title": "L", "works": [songs[0]] * 2}, format="json")
+    assert r.status_code == 400

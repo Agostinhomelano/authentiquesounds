@@ -54,6 +54,7 @@ class ResourceSerializer(serializers.ModelSerializer):
         fields = [
             "id", "version", "kind", "scope", "voice", "voice_label", "voice_family",
             "voice_position", "label", "performers", "text", "language",
+            "translation", "translation_language",
             "sync_group_id", "status", "published_at", "files", "contributor", "row_version",
         ]  # fmt: skip
 
@@ -86,13 +87,19 @@ class WorkSerializer(serializers.ModelSerializer):
     audio = serializers.SerializerMethodField()
     score = serializers.SerializerMethodField()
     has_lyrics = serializers.SerializerMethodField()
+    cover = serializers.SerializerMethodField(help_text="Vide : aucune image. Change avec elle.")
 
     class Meta:
         model = Work
         fields = [
             "id", "title", "author", "composer", "category", "version_count", "audio", "score",
-            "has_lyrics", "row_version",
+            "has_lyrics", "cover", "row_version",
         ]  # fmt: skip
+
+    def get_cover(self, work) -> str:
+        if work.cover is None:
+            return ""
+        return f"{reverse('work-cover', args=[work.pk])}?v={work.cover.sha256[:16]}"
 
     def _published(self, work):
         return [r for version in work.versions.all() for r in version.published]

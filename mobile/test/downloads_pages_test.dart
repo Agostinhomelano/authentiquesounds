@@ -102,13 +102,18 @@ void main() {
     await tap(tester, find.text('Grâce infinie'));
     await capture(tester, 'fiche');
     // Une seule partition pour tout le chœur : chaque voix y mène.
-    expect(find.textContaining('partition commune'), findsNWidgets(4));
+    expect(find.textContaining('partition commune'), findsNWidgets(2));
     await tap(tester, find.text('Télécharger'));
     expect(find.text('4,8 Mo'), findsNWidgets(3));
     await capture(tester, 'choix');
     await tap(tester, find.byTooltip('Télécharger Soprano'));
-    await tap(tester, find.text('Tout télécharger · 14,4 Mo'));
-    expect(downloads.orders, ['add sop', 'add full,sop,alto']);
+    await tap(tester, find.textContaining('Tout télécharger · 14,4 Mo'));
+    await tap(tester, find.byTooltip('Télécharger Partition'));
+    expect(downloads.orders, [
+      'add sop',
+      'add full,sop,alto,score',
+      'add score',
+    ]);
 
     downloads.show(
       DownloadQueue(
@@ -131,7 +136,7 @@ void main() {
     await tap(tester, find.text('Garder'));
     await tap(tester, find.byTooltip('Effacer Complet'));
     await tap(tester, find.text('Effacer'));
-    expect(downloads.orders.skip(2), [
+    expect(downloads.orders.skip(3), [
       'pause sop',
       'resume alto',
       'remove alto',
@@ -173,7 +178,7 @@ void main() {
     await capture(tester, 'bibliotheque');
     await tap(tester, find.byTooltip('Téléchargements'));
     await capture(tester, 'telechargements');
-    expect(find.text('2 voix · 9,6 Mo'), findsOneWidget);
+    expect(find.text('2 fichiers · 9,6 Mo'), findsOneWidget);
     expect(find.text('12,7 Mo utilisés'), findsOneWidget);
     expect(find.text('En attente du réseau · 3,1 sur 4,8 Mo'), findsOneWidget);
     await tap(tester, find.byTooltip('Mettre en pause : Chantez au Seigneur'));
@@ -193,16 +198,38 @@ void main() {
     expect(find.textContaining('Hors ligne'), findsNothing);
   });
 
+  testWidgets('téléchargé : un signe dans les listes et sur la fiche', (
+    tester,
+  ) async {
+    await start(tester, [
+      download('b', DownloadStatus.done, work: 'w2'),
+      download('full', DownloadStatus.done),
+    ]);
+    expect(find.text('Téléchargé'), findsOneWidget);
+    expect(find.text('En partie téléchargé'), findsOneWidget);
+    await capture(tester, 'accueil-telecharges');
+    await tap(tester, find.text('Chantez au Seigneur'));
+    // Le bouton, et la voix.
+    expect(find.text('Téléchargé'), findsNWidgets(2));
+    await capture(tester, 'fiche-telechargee');
+    await tap(tester, find.byTooltip('Retour'));
+    await tap(tester, find.text('Grâce infinie'));
+    expect(find.text('1 sur 4 téléchargés'), findsOneWidget);
+    await capture(tester, 'fiche-en-partie');
+  });
+
   testWidgets('paramètres : Wi-Fi et espace', (tester) async {
     await start(tester, []);
     await tap(tester, find.text('Profil'));
     await tap(tester, find.text('Paramètres'));
     await capture(tester, 'parametres');
-    await tap(tester, find.byType(Switch));
+    // Au départ, les données mobiles servent aussi.
     expect(
       find.text('Le forfait mobile peut servir à télécharger'),
       findsOneWidget,
     );
+    await tap(tester, find.byType(Switch));
+    expect(find.text('Économise le forfait mobile'), findsOneWidget);
     await tap(tester, find.text('2 Go'));
     await tap(tester, find.text('5 Go'));
     expect(find.text('5 Go'), findsOneWidget);
@@ -252,7 +279,6 @@ void main() {
         find.byTooltip('Disponible hors ligne : gérer Grâce infinie'),
       );
       await capture(tester, 'choix-${scale == 1 ? 'couche' : 'gros'}');
-      expect(find.textContaining('Tout télécharger'), findsNothing);
       expect(tester.takeException(), isNull);
     });
   }

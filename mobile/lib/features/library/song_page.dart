@@ -6,10 +6,12 @@ import '../../core/theme.dart';
 import '../../core/widgets.dart';
 import '../auth/session.dart';
 import '../downloads/download_widgets.dart';
-import '../downloads/downloads.dart';
+import '../lists/list_sheets.dart';
 import '../player/mini_player.dart';
 import '../player/player.dart';
+import 'covers.dart';
 import 'models.dart';
+import 'my_lyrics.dart';
 import 'repository.dart';
 import 'work_widgets.dart';
 
@@ -29,9 +31,6 @@ class _SongPageState extends ConsumerState<SongPage> {
     ref.read(playerProvider.notifier).open(work, version, audio);
     openPage(context, '/player');
   }
-
-  void _notYet(String what) =>
-      showMessage(context, '$what arrive dans la prochaine étape.');
 
   @override
   Widget build(BuildContext context) {
@@ -74,11 +73,14 @@ class _SongPageState extends ConsumerState<SongPage> {
       orElse: () => work.versions.first,
     );
     final lyrics = version.lyrics;
+    final copy = ref.watch(sessionProvider).member == null
+        ? null
+        : ref.watch(myLyricsProvider).value?.of(version.id);
     final onlyLyrics = version.resources.every((r) => r.kind == 'LYRICS');
     return [
       Row(
         children: [
-          Cover(work.id, size: 128, radius: 18),
+          _Picture(work),
           const SizedBox(width: 16),
           Expanded(
             child: Column(
@@ -97,10 +99,17 @@ class _SongPageState extends ConsumerState<SongPage> {
         ],
       ),
       const SizedBox(height: 24),
-      if (version.audios.isNotEmpty) ...[
+      if (version.downloadable.isNotEmpty) ...[
         SongDownloadButton(work, version),
-        const SizedBox(height: 24),
+        const SizedBox(height: 10),
       ],
+      AppButton(
+        'Ajouter à une liste',
+        icon: 'plus',
+        secondary: true,
+        onPressed: () => addToList(context, ref, work),
+      ),
+      const SizedBox(height: 24),
       if (work.versions.length > 1) ...[
         Row(
           children: [
@@ -122,13 +131,20 @@ class _SongPageState extends ConsumerState<SongPage> {
         ]),
         const SizedBox(height: 24),
       ],
-      if (lyrics != null) ...[
+      if (lyrics != null || copy != null)
         _LyricsCard(
           lyrics,
-          () => openPage(context, '/song/${work.id}/lyrics/${lyrics.id}'),
+          copy,
+          () => openPage(context, '/song/${work.id}/lyrics/${version.id}'),
+        )
+      else
+        AppButton(
+          'Ajouter des paroles',
+          icon: 'text',
+          secondary: true,
+          onPressed: () => addLyrics(context, ref, work, version),
         ),
-        const SizedBox(height: 24),
-      ],
+      const SizedBox(height: 24),
       if (!onlyLyrics) ...[
         Text('Voix et ressources', style: body(18, 700)),
         const SizedBox(height: 6),
@@ -139,7 +155,8 @@ class _SongPageState extends ConsumerState<SongPage> {
             score: version.find('SCORE', code),
             common: version.find('SCORE', Voice.main.first.code),
             onPlay: () => _play(work, version, version.find('AUDIO', code)!),
-            onRead: () => _notYet('Le lecteur de partitions'),
+            onRead: (score) =>
+                openPage(context, '/song/${work.id}/score/${score.id}'),
           ),
         const SizedBox(height: 24),
       ],
@@ -152,20 +169,58 @@ class _SongPageState extends ConsumerState<SongPage> {
   }
 }
 
-class _LyricsCard extends StatelessWidget {
-  const _LyricsCard(this.lyrics, this.onTap);
+/// L'image, que les dirigeants et l'administrateur peuvent changer. Django
+/// vérifie que le chant est bien le leur.
+class _Picture extends ConsumerWidget {
+  const _Picture(this.work);
 
-  final Resource lyrics;
+  final Work work;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final cover = SongCover(work, size: 128, radius: 18);
+    if (!(ref.watch(sessionProvider).member?.canPublish ?? false)) return cover;
+    return Stack(
+      children: [
+        cover,
+        Positioned(
+          right: 4,
+          bottom: 4,
+          child: RoundButton(
+            'edit',
+            'Changer l’image',
+            () => changeCover(context, work),
+            background: AppColors.ebony,
+            iconSize: 19,
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _LyricsCard extends StatelessWidget {
+  const _LyricsCard(this.lyrics, this.copy, this.onTap);
+
+  final Resource? lyrics;
+
+  /// La version du membre passe devant, comme sur la page des paroles.
+  final LyricsCopy? copy;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
-    final strophes = parseLyrics(lyrics.text);
+    final strophes = parseLyrics(copy?.text ?? lyrics?.text ?? '');
     final verses = strophes.where((s) => !s.refrain).length;
     final parts = [
       if (verses > 0) verses == 1 ? '1 couplet' : '$verses couplets',
       if (strophes.any((s) => s.refrain)) 'refrain',
-      if (lyrics.language.isNotEmpty) lyrics.language,
+      if (copy != null)
+        'ma version'
+      else if (lyrics case final lyrics?) ...[
+        if (lyrics.language.isNotEmpty) lyrics.language,
+        if (lyrics.translation.isNotEmpty) 'traduction',
+      ],
     ];
     return Material(
       color: AppColors.surface,
@@ -218,18 +273,15 @@ class _VoiceRow extends ConsumerWidget {
   /// Cette voix lit la partition de tout le chœur.
   final bool shared;
   final VoidCallback onPlay;
-  final VoidCallback onRead;
+  final ValueChanged<Resource> onRead;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final kept =
-        ref.watch(sessionProvider).member != null &&
-        ref.watch(
-          downloadsProvider.select((queue) {
-            final items = queue.of(audio?.id ?? '');
-            return items.isNotEmpty && items.every((item) => item.isDone);
-          }),
-        );
+    final kept = watchKept(ref, {
+      if (audio case final audio?) audio.id,
+      if (!shared)
+        if (score case final score?) score.id,
+    });
     final pages = score?.pages ?? 0;
     return ConstrainedBox(
       constraints: const BoxConstraints(minHeight: 58),
@@ -243,51 +295,37 @@ class _VoiceRow extends ConsumerWidget {
                 Text(name, style: body(15.5, 600)),
                 Text(
                   [
-                    audio == null ? 'pas d’audio' : 'Audio ${audio!.duration}',
-                    if (kept) 'hors ligne',
-                    score == null
-                        ? 'pas de partition'
-                        : shared
-                        ? 'partition commune'
-                        : pages == 1
-                        ? '1 page'
-                        : '$pages pages',
+                    if (audio != null) 'Audio ${audio!.duration}',
+                    if (score != null)
+                      shared
+                          ? 'partition commune'
+                          : pages == 1
+                          ? 'Partition 1 page'
+                          : 'Partition $pages pages',
                   ].join(' · '),
                   style: body(13, 400, AppColors.textSoft),
                 ),
+                if (kept != Kept.none) KeptLabel(kept),
               ],
             ),
           ),
-          _action('play', 'Écouter $name', audio != null, onPlay),
-          const SizedBox(width: 11),
-          _action('sheet', 'Partition $name', score != null, onRead),
+          if (audio != null) _action('play', 'Écouter $name', onPlay),
+          if (audio != null && score != null) const SizedBox(width: 11),
+          if (score case final score?)
+            _action('sheet', 'Partition $name', () => onRead(score)),
         ],
       ),
     );
   }
 
-  Widget _action(String icon, String label, bool on, VoidCallback onTap) => on
-      ? RoundButton(
-          icon,
-          label,
-          onTap,
-          background: AppColors.amber,
-          color: AppColors.ebony,
-          iconSize: 20,
-        )
-      : Semantics(
-          label: '$label : non disponible',
-          child: Container(
-            width: 44,
-            height: 44,
-            alignment: Alignment.center,
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              border: Border.all(color: AppColors.line, width: 1.5),
-            ),
-            child: AppIcon(icon, size: 18, color: const Color(0xFF8F7461)),
-          ),
-        );
+  Widget _action(String icon, String label, VoidCallback onTap) => RoundButton(
+    icon,
+    label,
+    onTap,
+    background: AppColors.amber,
+    color: AppColors.ebony,
+    iconSize: 20,
+  );
 }
 
 class _Contributors extends StatelessWidget {

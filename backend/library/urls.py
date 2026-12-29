@@ -12,6 +12,7 @@ urlpatterns = [
     path("works/", views.WorkListView.as_view(), name="work-list"),
     path("works/changes/", views.WorkChangesView.as_view(), name="work-changes"),
     path("works/<uuid:pk>/", views.WorkDetailView.as_view(), name="work-detail"),
+    path("works/<uuid:pk>/cover/", views.WorkCoverView.as_view(), name="work-cover"),
     path(
         "resources/<uuid:pk>/files/<int:page_no>/",
         views.ResourceFileView.as_view(),

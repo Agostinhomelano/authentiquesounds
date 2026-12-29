@@ -78,6 +78,8 @@ class AppButton extends StatelessWidget {
     this.icon,
     this.secondary = false,
     this.busy = false,
+    this.fill,
+    this.ink,
   });
 
   final String label;
@@ -86,15 +88,20 @@ class AppButton extends StatelessWidget {
   final bool secondary;
   final bool busy;
 
+  /// Couleurs du fond et du texte, pour un état particulier.
+  final Color? fill;
+  final Color? ink;
+
   @override
   Widget build(BuildContext context) {
-    final color = secondary ? AppColors.text : AppColors.ebony;
+    final color = ink ?? (secondary ? AppColors.text : AppColors.ebony);
     return FilledButton(
       onPressed: busy ? null : onPressed,
       style: FilledButton.styleFrom(
         minimumSize: const Size.fromHeight(50),
         padding: const EdgeInsets.symmetric(horizontal: 12),
-        backgroundColor: secondary ? AppColors.surfaceHigh : AppColors.amber,
+        backgroundColor:
+            fill ?? (secondary ? AppColors.surfaceHigh : AppColors.amber),
         disabledBackgroundColor: secondary
             ? AppColors.surface
             : AppColors.copper,
@@ -227,10 +234,14 @@ class AppField extends StatefulWidget {
     this.autofill,
     this.capitalization = TextCapitalization.none,
     this.onSubmitted,
+    this.lines = 1,
   });
 
   final String label;
   final TextEditingController controller;
+
+  /// Hauteur de départ. À partir de deux, le champ grandit avec le texte.
+  final int lines;
   final String? icon;
   final String? placeholder;
   final String? hint;
@@ -268,11 +279,17 @@ class _AppFieldState extends State<AppField> {
       child: TextField(
         controller: widget.controller,
         obscureText: widget.password && _hidden,
-        keyboardType: widget.keyboard,
+        minLines: widget.lines,
+        maxLines: widget.lines == 1 ? 1 : null,
+        keyboardType: widget.lines > 1
+            ? TextInputType.multiline
+            : widget.keyboard,
         textCapitalization: widget.capitalization,
         autocorrect: false,
         autofillHints: widget.autofill == null ? null : [widget.autofill!],
-        textInputAction: widget.onSubmitted == null
+        textInputAction: widget.lines > 1
+            ? TextInputAction.newline
+            : widget.onSubmitted == null
             ? TextInputAction.next
             : TextInputAction.done,
         onSubmitted: (_) => widget.onSubmitted?.call(),

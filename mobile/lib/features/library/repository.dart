@@ -101,6 +101,18 @@ class LibraryRepository {
         : WorkDetail.fromJson(jsonDecode(row.sheet) as Map<String, dynamic>);
   }
 
+  /// Les chants demandés qui existent encore, dans le même ordre.
+  Future<List<Work>> worksOf(List<String> ids) async {
+    final rows = await (_db.select(
+      _db.songs,
+    )..where((row) => row.id.isIn(ids))).get();
+    final found = {
+      for (final row in rows)
+        row.id: Work.fromJson(jsonDecode(row.sheet) as Map<String, dynamic>),
+    };
+    return [for (final id in ids) ?found[id]];
+  }
+
   Future<List<CategoryRow>> categories() => (_db.select(
     _db.categories,
   )..orderBy([(row) => OrderingTerm.asc(row.position)])).get();

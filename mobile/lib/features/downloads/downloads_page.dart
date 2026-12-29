@@ -5,6 +5,7 @@ import '../../app.dart';
 import '../../core/theme.dart';
 import '../../core/widgets.dart';
 import '../auth/session.dart';
+import '../library/covers.dart';
 import '../library/models.dart';
 import '../library/repository.dart';
 import '../player/mini_player.dart';
@@ -143,7 +144,7 @@ class _SongLine extends ConsumerWidget {
     final voices = [
       for (final version in versions)
         for (final resource in version.resources)
-          if (ids.contains(resource.id)) resource.part.name,
+          if (ids.contains(resource.id)) resource.name,
     ];
     return Row(
       children: [
@@ -155,7 +156,9 @@ class _SongLine extends ConsumerWidget {
               padding: const EdgeInsets.symmetric(vertical: 7),
               child: Row(
                 children: [
-                  Cover(id, size: 52, radius: 11),
+                  work == null
+                      ? Cover(id, size: 52, radius: 11)
+                      : SongCover(work, size: 52, radius: 11),
                   const SizedBox(width: 12),
                   Expanded(
                     child: Column(
@@ -173,7 +176,7 @@ class _SongLine extends ConsumerWidget {
                               if (voices.length == 1)
                                 voices.single
                               else if (voices.isNotEmpty)
-                                '${voices.length} voix',
+                                '${voices.length} fichiers',
                               transfer.label,
                             ].join(' · '),
                             style: body(13, 500, AppColors.textSoft),

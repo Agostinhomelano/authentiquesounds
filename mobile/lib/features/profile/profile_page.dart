@@ -83,6 +83,13 @@ class ProfilePage extends ConsumerWidget {
         ),
         const SizedBox(height: 10),
         AppButton(
+          'Playlists et activités',
+          icon: 'list',
+          secondary: true,
+          onPressed: () => openPage(context, '/lists'),
+        ),
+        const SizedBox(height: 10),
+        AppButton(
           'Téléchargements',
           icon: 'dl',
           secondary: true,
@@ -102,6 +109,13 @@ class ProfilePage extends ConsumerWidget {
             icon: 'church',
             secondary: true,
             onPressed: () => openPage(context, '/structures'),
+          ),
+          const SizedBox(height: 10),
+          AppButton(
+            'Paroles corrigées',
+            icon: 'text',
+            secondary: true,
+            onPressed: () => openPage(context, '/lyrics-changes'),
           ),
           const SizedBox(height: 10),
         ],

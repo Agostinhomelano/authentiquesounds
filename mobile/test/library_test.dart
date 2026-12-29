@@ -224,7 +224,7 @@ void main() {
     expect(await voice('S1'), ['Grâce infinie']);
   });
 
-  test('voix à montrer : les divisions remplacent la voix absente', () {
+  test('voix à montrer : seulement celles qui existent, dans l’ordre', () {
     List<String> shown(List<String?> voices) => [
       for (final voice in WorkDetail.fromJson(
         song(
@@ -235,11 +235,9 @@ void main() {
       ).versions.single.voices)
         voice.name,
     ];
-    expect(shown([]), ['Complet', 'Soprano', 'Alto', 'Ténor', 'Basse']);
-    expect(shown(['S2', 'S1', 'A']), [
-      'Complet', 'Soprano 1', 'Soprano 2', 'Alto', 'Ténor', 'Basse', //
-    ]);
-    expect(shown(['S', 'S1']).take(3), ['Complet', 'Soprano', 'Soprano 1']);
+    expect(shown([]), isEmpty);
+    expect(shown([null]), ['Complet']);
+    expect(shown(['S2', 'A', 'S1']), ['Soprano 1', 'Soprano 2', 'Alto']);
   });
 
   test(
@@ -278,6 +276,7 @@ void main() {
       final work = (await library.work('w1'))!;
       expect(work.versions.single.resources.single.part.name, 'Alto');
       expect(await upgraded.select(upgraded.downloads).get(), isEmpty);
+      expect(await upgraded.readSheet('lists:u1'), isNull);
     },
   );
 

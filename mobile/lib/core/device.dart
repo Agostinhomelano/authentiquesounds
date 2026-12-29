@@ -13,6 +13,8 @@ class Device {
   const Device();
 
   static const _space = MethodChannel('authentic_sounds/space');
+  static const _pdf = MethodChannel('authentic_sounds/pdf');
+  static const _app = MethodChannel('authentic_sounds/app');
   static const _network = EventChannel('authentic_sounds/network');
 
   /// Dans Chrome, il n'y a pas de fichiers : rien ne se télécharge.
@@ -27,6 +29,33 @@ class Device {
 
   /// Octets libres sur le téléphone.
   Future<int> freeSpace() async => (await _space.invokeMethod<int>('free'))!;
+
+  /// Nombre de pages d'un PDF, lu par Android lui-même.
+  Future<int> pdfPages(String path) async =>
+      (await _pdf.invokeMethod<int>('pages', {'path': path}))!;
+
+  /// Une page dessinée à cette largeur, en JPEG.
+  Future<Uint8List> pdfPicture(String path, int page, int width) async =>
+      (await _pdf.invokeMethod<Uint8List>('picture', {
+        'path': path,
+        'page': page,
+        'width': width,
+      }))!;
+
+  /// La version installée. `build` augmente à chaque version publiée.
+  Future<({String name, int build})> version() async {
+    final info = (await _app.invokeMapMethod<String, Object?>('version'))!;
+    return (name: info['name']! as String, build: info['build']! as int);
+  }
+
+  /// Ouvre l'installateur d'Android, qui demande son accord à l'usager.
+  Future<void> install(String path) =>
+      _app.invokeMethod<void>('install', {'path': path});
+
+  /// Où attend une mise à jour. Android peut vider ce dossier.
+  Future<Directory> updates() async =>
+      Directory('${(await getTemporaryDirectory()).path}/updates')
+          .create(recursive: true);
 
   /// Dossier privé : les chants gardés n'apparaissent pas dans les autres
   /// applications.

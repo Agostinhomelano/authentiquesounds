@@ -5,6 +5,7 @@ import '../../app.dart';
 import '../../core/theme.dart';
 import '../../core/widgets.dart';
 import '../downloads/downloads.dart';
+import '../update/update_panel.dart';
 
 class SettingsPage extends ConsumerWidget {
   const SettingsPage({super.key});
@@ -71,6 +72,9 @@ class SettingsPage extends ConsumerWidget {
             ],
           ),
         ),
+        const SizedBox(height: 18),
+        const UpdatePanel(),
+        const VersionPanel(),
       ],
     );
   }

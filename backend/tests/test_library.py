@@ -72,6 +72,22 @@ class TestPublish:
         [work] = api.get(f"{API}works/?kind=LYRICS").data["results"]
         assert work["has_lyrics"] and work["audio"] == [] and work["score"] == []
 
+    def test_lyrics_with_translation(self, send, leader, as_user, song, api):
+        latin = {"language": "Latin", "translation": "Jour de colère"}
+        r = lyrics(send, title="Requiem", **latin, translation_language="Français")
+        assert r.status_code == 201, r.data
+        assert r.data["resource"]["translation"] == "Jour de colère"
+        url = f"{API}resources/{r.data['resource']['id']}/"
+        mine = as_user(leader)
+        assert mine.patch(url, {"translation": "Ce jour-là"}).status_code == 200
+        [version] = api.get(f"{API}works/{r.data['work']}/").data["versions"]
+        assert version["resources"][0]["translation"] == "Ce jour-là"
+        assert version["resources"][0]["translation_language"] == "Français"
+        audio = f"{API}resources/{song['resource']['id']}/"
+        assert mine.patch(audio, {"translation": "X"}).status_code == 400
+        r = send(samples.wav(level=9), kind="AUDIO", work=song["work"], voice="T", translation="X")
+        assert r.status_code == 400
+
     def test_one_published_lyrics_per_version(self, send, song):
         assert lyrics(send, work=song["work"]).status_code == 201
         r = lyrics(send, work=song["work"], text="Un autre texte")
@@ -85,6 +101,47 @@ class TestPublish:
         files = r.data["resource"]["files"]
         assert r.status_code == 201 and [f["page_no"] for f in files] == [1, 2, 3]
         assert files[1]["sha256"] == MediaFile.objects.order_by("created_at")[2].sha256
+
+    def test_score_on_several_sheets_grows_later(
+        self, send, song, leader, as_user, make_user, api, admin
+    ):
+        """La même partition continue sur une autre feuille, PDF ou photo."""
+        r = send(samples.pdf(2), samples.image(), kind="SCORE", work=song["work"])
+        assert r.status_code == 201, r.data
+        score = r.data["resource"]["id"]
+        seq = api.get(f"{API}works/changes/?since=0").data["seq"]
+
+        def add(client, *contents, resource=score):
+            files = [samples.upload(c, f"f{i}") for i, c in enumerate(contents)]
+            url = f"{API}resources/{resource}/files/"
+            return client.post(url, {"files": files}, format="multipart")
+
+        mine = as_user(leader)
+        r = add(mine, samples.pdf(3))
+        assert r.status_code == 200, r.data
+        assert [(f["page_no"], f["page_count"]) for f in r.data["files"]] == [
+            (1, 2),
+            (2, 1),
+            (3, 3),
+        ]
+        # Le téléphone l'apprend, et la nouvelle feuille se lit.
+        changed = api.get(f"{API}works/changes/?since={seq}").data["works"]
+        assert [w["id"] for w in changed] == [song["work"]]
+        assert api.get(f"{API}resources/{score}/files/3/").status_code == 200
+        # Renvoyée après une coupure : pas de double.
+        assert len(add(mine, samples.pdf(3)).data["files"]) == 3
+        assert AuditLog.objects.filter(action="add_sheets").count() == 1
+        assert len(add(admin, samples.image(color="red")).data["files"]) == 4
+
+        assert add(mine).status_code == 400
+        assert add(mine, samples.wav()).status_code == 400
+        assert add(mine, samples.pdf(95)).status_code == 400
+        assert add(mine, samples.pdf(), resource=song["resource"]["id"]).status_code == 400
+        assert add(api, samples.pdf()).status_code == 401
+        assert add(as_user(make_user("c@exemple.cd")), samples.pdf()).status_code == 403
+        other = make_user("autre@exemple.cd", role="DIRIGEANT")
+        assert add(as_user(other), samples.pdf()).status_code == 403
+        assert Resource.objects.get(pk=score).files.count() == 4
 
     @pytest.mark.parametrize("role, expected", [(None, 401), ("CHORISTE", 403)])
     def test_only_leaders(self, api, make_user, as_user, role, expected):

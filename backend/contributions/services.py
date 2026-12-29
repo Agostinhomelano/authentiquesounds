@@ -10,6 +10,7 @@ from rest_framework.exceptions import APIException, PermissionDenied, Validation
 from audit.models import record
 from common.text import normalize, similarity
 from library.models import Kind, Resource, ResourceFile, Status, Work, WorkVersion
+from media import pictures
 from media import services as media
 
 from .models import Contribution, Decision, DuplicateCandidate, Report
@@ -78,9 +79,15 @@ def _check_files(kind, uploads):
     families = [inspection.family for _, _, inspection in inspected]
     if kind == Kind.AUDIO and families != ["audio"]:
         raise ValidationError({"files": "Un audio est un seul fichier MP3, M4A ou WAV."})
-    if kind == Kind.SCORE and families != ["pdf"] and set(families) != {"image"}:
-        raise ValidationError({"files": "Une partition est un seul PDF, ou des images JPG ou PNG."})
+    if kind == Kind.SCORE and "audio" in families:
+        raise ValidationError({"files": "Une partition est faite de PDF ou d'images JPG ou PNG."})
+    _check_length(sum(inspection.page_count or 0 for _, _, inspection in inspected))
     return inspected
+
+
+def _check_length(pages):
+    if pages > media.MAX_PAGES:
+        raise ValidationError({"files": f"Une partition a {media.MAX_PAGES} pages au plus."})
 
 
 def _identical(kind, text, hashes):
@@ -209,10 +216,9 @@ def _publish(
         ministry=author.ministry,
         **details,
     )
-    for number, (upload, sha256, inspection) in enumerate(inspected, start=1):
-        ResourceFile.objects.create(
-            resource=resource, page_no=number, media=media.store(upload, sha256, inspection)
-        )
+    _store_files(resource, inspected)
+    if kind == Kind.SCORE and not unsure:
+        _default_cover(work)
     for matched_work, matched_resource, score, reasons in matches:
         DuplicateCandidate.objects.create(
             resource=resource,
@@ -232,6 +238,63 @@ def _publish(
     )
 
 
+def _store_files(resource, inspected, start=1):
+    for number, (upload, sha256, inspection) in enumerate(inspected, start=start):
+        ResourceFile.objects.create(
+            resource=resource, page_no=number, media=media.store(upload, sha256, inspection)
+        )
+
+
+def _default_cover(work):
+    """Sans image choisie, un chant montre la première page de sa partition."""
+    work = Work.objects.select_for_update().get(pk=work.pk)
+    if work.cover_chosen:
+        return
+    page = (
+        ResourceFile.objects.filter(
+            resource__version__work=work,
+            resource__kind=Kind.SCORE,
+            resource__status=Status.PUBLISHED,
+            page_no=1,
+        )
+        .select_related("media")
+        .order_by("-resource__version__is_original", "resource__scope", "resource__created_at")
+        .first()
+    )
+    cover = pictures.from_score(page.media) if page else None
+    if cover != work.cover:
+        work.cover = cover
+        work.save(update_fields=["cover"])
+
+
+@transaction.atomic
+def set_cover(work_id, actor, upload):
+    """Choisit l'image d'un chant, ou revient à celle par défaut si `upload` est vide.
+
+    Permis à l'administrateur et aux dirigeants qui ont publié dans ce chant.
+    """
+    work = Work.objects.select_for_update().get(pk=work_id)
+    author = actor.can_publish and Resource.objects.filter(
+        version__work=work, contributor=actor, status__in=LIVE
+    )
+    if not (actor.is_administrator or (author and author.exists())):
+        raise PermissionDenied("Tu peux changer l'image des chants que tu as publiés.")
+    before = work.cover.sha256 if work.cover else None
+    if upload is None:
+        work.cover_chosen = False
+        work.save(update_fields=["cover_chosen"])
+        _default_cover(work)
+        work.refresh_from_db()
+    else:
+        if media.inspect(upload).family != "image":
+            raise ValidationError({"file": "Choisis une image JPG ou PNG."})
+        work.cover, work.cover_chosen = pictures.from_upload(upload), True
+        work.save(update_fields=["cover", "cover_chosen"])
+    after = work.cover.sha256 if work.cover else None
+    record(actor, "cover", work, {"sha256": before}, {"sha256": after})
+    return work
+
+
 def _set_status(resource, status):
     if status == Status.PUBLISHED and resource.kind == Kind.LYRICS:
         _refuse_second_lyrics(resource.version, exclude=resource.pk)
@@ -239,20 +302,57 @@ def _set_status(resource, status):
     if status == Status.PUBLISHED and resource.published_at is None:
         resource.published_at = timezone.now()
     resource.save(update_fields=["status", "published_at"])
+    if resource.kind == Kind.SCORE:
+        _default_cover(resource.version.work)
 
 
-EDITABLE = ("label", "performers", "text", "language")
+EDITABLE = ("label", "performers", "text", "language", "translation", "translation_language")
+
+
+def _lock_for_change(resource_id, actor):
+    """Le dirigeant change ses publications, l'administrateur toutes."""
+    resource = Resource.objects.select_for_update().get(pk=resource_id)
+    owner = actor.can_publish and resource.contributor_id == actor.pk
+    if not (owner or actor.is_administrator):
+        raise PermissionDenied("Tu peux modifier seulement tes publications.")
+    return resource
+
+
+@transaction.atomic
+def add_sheets(resource_id, actor, uploads):
+    """Ajoute des feuilles à la fin d'une partition.
+
+    Une feuille déjà présente est ignorée : renvoyer après une coupure ne la double pas.
+    """
+    resource = _lock_for_change(resource_id, actor)
+    if resource.kind != Kind.SCORE:
+        raise ValidationError({"files": "Seule une partition peut recevoir d'autres feuilles."})
+    inspected = _check_files(Kind.SCORE, uploads)
+    files = list(resource.files.select_related("media"))
+    known = {file.media.sha256 for file in files}
+    fresh = []
+    for item in inspected:
+        if item[1] not in known:
+            known.add(item[1])
+            fresh.append(item)
+    if fresh:
+        pages = sum(file.media.page_count or 0 for file in files)
+        _check_length(pages + sum(inspection.page_count or 0 for _, _, inspection in fresh))
+        last = max((file.page_no for file in files), default=0)
+        _store_files(resource, fresh, start=last + 1)
+        record(actor, "add_sheets", resource, {"files": last}, {"files": last + len(fresh)})
+    return resource
 
 
 @transaction.atomic
 def edit(resource_id, actor, **changes):
     """Corrige une publication : le dirigeant les siennes, l'administrateur toutes."""
-    resource = Resource.objects.select_for_update().get(pk=resource_id)
-    owner = actor.can_publish and resource.contributor_id == actor.pk
-    if not (owner or actor.is_administrator):
-        raise PermissionDenied("Tu peux modifier seulement tes publications.")
+    resource = _lock_for_change(resource_id, actor)
     if "text" in changes and (resource.kind == Kind.LYRICS) != bool(changes["text"].strip()):
         raise ValidationError({"text": "Le texte est réservé aux paroles, et ne peut être vide."})
+    translated = changes.get("translation") or changes.get("translation_language")
+    if translated and resource.kind != Kind.LYRICS:
+        raise ValidationError({"translation": "La traduction est réservée aux paroles."})
     changes = {k: v for k, v in changes.items() if k in EDITABLE and v != getattr(resource, k)}
     if changes:
         before = {name: getattr(resource, name) for name in changes}
@@ -313,6 +413,8 @@ def decide(candidate_id, decision, actor, version=None, label=""):
     still_pending = resource.duplicates.filter(decision=Decision.PENDING).exists()
     if resource.status == Status.TO_REVIEW and not still_pending:
         _set_status(resource, Status.PUBLISHED)
+    elif resource.kind == Kind.SCORE:
+        _default_cover(resource.version.work)
     after = {"version": str(resource.version_id), "status": resource.status, "decision": decision}
     record(actor, "duplicate", resource, before, after)
     return candidate
@@ -331,7 +433,11 @@ def undo(candidate_id, actor):
         resource.version = candidate.previous_version
     if resource.status == Status.PUBLISHED:
         resource.status = Status.TO_REVIEW
+    left = Work.objects.get(versions=before["version"])
     resource.save(update_fields=["version", "status"])
+    if resource.kind == Kind.SCORE:
+        _default_cover(left)
+        _default_cover(resource.version.work)
     candidate.decision, candidate.previous_version = Decision.PENDING, None
     candidate.decided_by = candidate.decided_at = None
     candidate.save()

@@ -112,6 +112,11 @@ class Work(SyncedModel):
         Category, models.PROTECT, null=True, blank=True, verbose_name="catégorie"
     )
     search_text = models.TextField(editable=False)
+    cover = models.ForeignKey(
+        MediaFile, models.PROTECT, null=True, editable=False, related_name="+", verbose_name="image"
+    )
+    # Faux : l'image vient de la partition, et suivra la partition.
+    cover_chosen = models.BooleanField("image choisie", default=False, editable=False)
 
     objects = WorkQuerySet.as_manager()
 
@@ -226,6 +231,8 @@ class Resource(SyncedModel):
     text = models.TextField("paroles", max_length=20_000, blank=True)
     text_normalized = models.TextField(blank=True, editable=False)
     language = models.CharField("langue", max_length=30, blank=True)
+    translation = models.TextField("traduction", max_length=20_000, blank=True)
+    translation_language = models.CharField("langue de la traduction", max_length=30, blank=True)
     sync_group_id = models.UUIDField("groupe de pistes synchronisées", null=True, blank=True)
     status = models.CharField(
         "statut", max_length=10, choices=Status, default=Status.PROCESSING, db_index=True
@@ -263,6 +270,10 @@ class Resource(SyncedModel):
                 | (~Q(kind="LYRICS") & Q(text="")),
                 name="resource_text_only_for_lyrics",
             ),
+            models.CheckConstraint(
+                condition=Q(kind="LYRICS") | Q(translation="", translation_language=""),
+                name="resource_translation_only_for_lyrics",
+            ),
             models.UniqueConstraint(
                 fields=["version"],
                 condition=Q(kind="LYRICS", status="PUBLISHED"),
@@ -282,7 +293,7 @@ class Resource(SyncedModel):
 
 
 class ResourceFile(SyncedModel):
-    """Page d'une ressource. Un PDF ou un audio a une seule ligne, des photos en ont plusieurs."""
+    """Page d'une ressource. Un audio en a une seule, une partition une par feuille."""
 
     resource = models.ForeignKey(Resource, models.CASCADE, related_name="files")
     media = models.ForeignKey(MediaFile, models.PROTECT, related_name="uses")

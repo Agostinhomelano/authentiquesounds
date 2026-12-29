@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -5,6 +7,8 @@ import '../../app.dart';
 import '../../core/api.dart';
 import '../../core/theme.dart';
 import '../../core/widgets.dart';
+import '../downloads/download_widgets.dart';
+import 'covers.dart';
 import 'models.dart';
 import 'repository.dart';
 
@@ -17,54 +21,63 @@ Future<void> refreshSongs(BuildContext context, WidgetRef ref) async {
   }
 }
 
-class WorkRow extends StatelessWidget {
-  const WorkRow(this.work, {super.key});
+class WorkRow extends ConsumerWidget {
+  const WorkRow(this.work, {super.key, this.onTap, this.trailing});
 
   final Work work;
 
+  /// Sans rien, le chant s'ouvre.
+  final VoidCallback? onTap;
+  final Widget? trailing;
+
   @override
-  Widget build(BuildContext context) => InkWell(
-    borderRadius: BorderRadius.circular(12),
-    onTap: () => openPage(context, '/song/${work.id}'),
-    child: Padding(
-      padding: const EdgeInsets.symmetric(vertical: 7),
-      child: Row(
-        children: [
-          Cover(work.id, radius: 11),
-          const SizedBox(width: 13),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  work.title,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: body(15.5, 600),
-                ),
-                Text(
-                  work.byline,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: body(13, 400, AppColors.textSoft),
-                ),
-                const SizedBox(height: 2),
-                Wrap(
-                  spacing: 10,
-                  children: [
-                    if (work.audio.isNotEmpty) _mark('audio', 'Audio'),
-                    if (work.score.isNotEmpty) _mark('sheet', 'Partition'),
-                    if (work.hasLyrics) _mark('text', 'Paroles'),
-                  ],
-                ),
-              ],
+  Widget build(BuildContext context, WidgetRef ref) {
+    final kept = watchKept(ref, work.files);
+    return InkWell(
+      borderRadius: BorderRadius.circular(12),
+      onTap: onTap ?? () => openPage(context, '/song/${work.id}'),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 7),
+        child: Row(
+          children: [
+            KeptBadge(kept, child: SongCover(work, radius: 11)),
+            const SizedBox(width: 13),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    work.title,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: body(15.5, 600),
+                  ),
+                  Text(
+                    work.byline,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: body(13, 400, AppColors.textSoft),
+                  ),
+                  const SizedBox(height: 2),
+                  Wrap(
+                    spacing: 10,
+                    children: [
+                      if (kept != Kept.none) KeptLabel(kept),
+                      if (work.audio.isNotEmpty) _mark('audio', 'Audio'),
+                      if (work.score.isNotEmpty) _mark('sheet', 'Partition'),
+                      if (work.hasLyrics) _mark('text', 'Paroles'),
+                    ],
+                  ),
+                ],
+              ),
             ),
-          ),
-          const AppIcon('right', size: 16, color: AppColors.textSoft),
-        ],
+            trailing ??
+                const AppIcon('right', size: 16, color: AppColors.textSoft),
+          ],
+        ),
       ),
-    ),
-  );
+    );
+  }
 
   Widget _mark(String icon, String label) => Row(
     mainAxisSize: MainAxisSize.min,
@@ -84,12 +97,14 @@ class WorkResults extends ConsumerWidget {
     this.limit,
     this.countLabel,
     this.empty = 'Aucun chant pour le moment.',
+    this.rowOf = WorkRow.new,
   });
 
   final WorkQuery query;
   final int? limit;
   final String Function(int total)? countLabel;
   final String empty;
+  final Widget Function(Work work) rowOf;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -127,7 +142,7 @@ class WorkResults extends ConsumerWidget {
             padding: const EdgeInsets.symmetric(vertical: 24),
             child: Text(empty, style: body(15, 400, AppColors.textSoft)),
           ),
-        for (final work in works) WorkRow(work),
+        for (final work in works) rowOf(work),
         if (limit == null && data.more)
           Padding(
             padding: const EdgeInsets.all(20),
@@ -161,6 +176,82 @@ class LoadMoreOnScroll extends ConsumerWidget {
         },
         child: child,
       );
+}
+
+/// Champ de recherche. Attend une petite pause dans la frappe avant de chercher.
+class SearchField extends StatefulWidget {
+  const SearchField(this.onSearch, {super.key});
+
+  final ValueChanged<String> onSearch;
+
+  @override
+  State<SearchField> createState() => _SearchFieldState();
+}
+
+class _SearchFieldState extends State<SearchField> {
+  final _input = TextEditingController();
+  Timer? _pause;
+
+  @override
+  void dispose() {
+    _pause?.cancel();
+    _input.dispose();
+    super.dispose();
+  }
+
+  void _typed(String value) {
+    _pause?.cancel();
+    _pause = Timer(
+      const Duration(milliseconds: 350),
+      () => widget.onSearch(value.trim()),
+    );
+  }
+
+  void _clear() {
+    _pause?.cancel();
+    _input.clear();
+    widget.onSearch('');
+  }
+
+  @override
+  Widget build(BuildContext context) => Container(
+    padding: const EdgeInsets.only(left: 14),
+    decoration: BoxDecoration(
+      color: AppColors.surface,
+      borderRadius: BorderRadius.circular(14),
+      border: Border.all(color: AppColors.amber, width: 1.5),
+    ),
+    child: Row(
+      children: [
+        const AppIcon('search', size: 20, color: AppColors.amber),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Semantics(
+            label: 'Rechercher un chant',
+            child: TextField(
+              controller: _input,
+              onChanged: _typed,
+              autocorrect: false,
+              textInputAction: TextInputAction.search,
+              style: body(16.5),
+              decoration: InputDecoration(
+                border: InputBorder.none,
+                hintText: 'Titre, auteur, paroles…',
+                hintStyle: body(16.5, 400, AppColors.textSoft),
+              ),
+            ),
+          ),
+        ),
+        RoundButton(
+          'x',
+          'Effacer',
+          _clear,
+          color: AppColors.textSoft,
+          iconSize: 18,
+        ),
+      ],
+    ),
+  );
 }
 
 /// Filtres sur une ligne qui défile jusqu'au bord de l'écran.

@@ -1,9 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 
-import 'package:crypto/crypto.dart';
 import 'package:drift/drift.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart' show AppLifecycleListener;
@@ -12,6 +10,7 @@ import 'package:http/http.dart' as http;
 
 import '../../core/api.dart';
 import '../../core/device.dart';
+import '../../core/fetch.dart';
 import '../../core/storage/database.dart';
 import '../auth/session.dart';
 import '../library/models.dart';
@@ -62,7 +61,7 @@ class DownloadQueue {
   const DownloadQueue({
     this.items = const [],
     this.blocked,
-    this.wifiOnly = true,
+    this.wifiOnly = false,
     this.limit = 2000000000,
   });
 
@@ -128,9 +127,6 @@ class DownloadsController extends Notifier<DownloadQueue> {
     Duration(seconds: 20),
     Duration(minutes: 1),
   ];
-
-  /// Un serveur muet aussi longtemps est considéré comme coupé.
-  static const _silence = Duration(seconds: 30);
 
   late Future<void> _loaded;
   Directory? _folder;
@@ -290,13 +286,13 @@ class DownloadsController extends Notifier<DownloadQueue> {
     return files.every((file) => file.existsSync()) ? files : null;
   }
 
-  /// Audio gardé sur ce téléphone, ou rien : il faut alors Internet.
-  Future<Uri?> audio(String resource) async {
+  /// Fichiers gardés sur ce téléphone, ou rien : il faut alors Internet.
+  Future<List<File>?> kept(String resource) async {
     try {
       await _loaded;
-      return ref.mounted ? files(resource)?.first.uri : null;
+      return ref.mounted ? files(resource) : null;
     } on Exception {
-      return null; // Mémoire illisible : l'écoute en ligne reste possible.
+      return null; // Mémoire illisible : la lecture en ligne reste possible.
     }
   }
 
@@ -346,7 +342,7 @@ class DownloadsController extends Notifier<DownloadQueue> {
     if (!ref.mounted) return;
     state = state._with(
       items: items,
-      wifiOnly: settings['wifi_only'] != 0,
+      wifiOnly: settings['wifi_only'] == 1,
       limit: settings['limit'],
     );
     _go();
@@ -571,78 +567,21 @@ class DownloadsController extends Notifier<DownloadQueue> {
 
   /// Rend le problème à montrer, ou rien si le fichier est prêt ou à reprendre.
   Future<String?> _receive(Download item, _Job job) async {
-    final DownloadRow(:size, sha256: expected, :url) = item.row;
+    final DownloadRow(:size, :sha256, :url) = item.row;
     final part = _part(item);
-    var from = part.existsSync() ? part.lengthSync() : 0;
-    if (from > size) {
-      part.deleteSync();
-      from = 0;
-    }
-    if (from < size) {
-      final free = await ref.read(deviceProvider).freeSpace();
-      if (size - from + _spare > free) {
-        return 'Plus assez de place sur le téléphone';
-      }
-      if (job.stopped) return null;
-      final response = await ref.read(apiProvider).open(url, {
-        'Accept-Encoding': 'identity',
-        if (from > 0) ...{'Range': 'bytes=$from-', 'If-Range': '"$expected"'},
-      });
-      final chunks = StreamIterator(response.stream.timeout(_silence));
-      var reading = false;
-      try {
-        if (job.stopped) return null;
-        if (response.statusCode == 404) return 'Ce fichier n’existe plus';
-        final whole = response.statusCode == 200;
-        // Un Wi-Fi public peut répondre sa propre page : ce n'est pas notre
-        // fichier, on réessaiera.
-        if (!whole && response.statusCode != 206 ||
-            !(response.headers['etag'] ?? '').contains(expected) ||
-            !whole &&
-                !(response.headers['content-range'] ?? '').startsWith(
-                  'bytes $from-',
-                )) {
-          throw ApiException.offline;
-        }
-        if (whole) from = 0;
-        final output = await part.open(
-          mode: whole ? FileMode.writeOnly : FileMode.writeOnlyAppend,
-        );
-        // À intervalle fixe : l'écran reste juste même si le réseau se tait.
-        final shown = Timer.periodic(
-          const Duration(milliseconds: 250),
-          (_) => _progress(job, from),
-        );
-        try {
-          reading = true;
-          job.onStop = chunks.cancel;
-          while (await chunks.moveNext()) {
-            if (job.stopped) break;
-            await output.writeFrom(chunks.current);
-            from += chunks.current.length;
-            _failures = 0;
-            if (from > size) break;
-          }
-        } finally {
-          shown.cancel();
-          await output.close();
-          _progress(job, from);
-        }
-      } finally {
-        // Refermer la connexion, même quand la réponse n'a pas été lue.
-        await (reading
-            ? chunks.cancel()
-            : response.stream.listen(null).cancel());
-      }
-      if (job.stopped) return null;
-      if (from < size) throw ApiException.offline; // coupé avant la fin
-    }
-    final found = await _fingerprint(part.path);
-    if (!ref.mounted) return null;
-    if (found != expected) {
-      _delete(part);
-      return 'Fichier abîmé pendant le transfert';
-    }
+    final device = ref.read(deviceProvider);
+    final (:done, :problem) = await fetchFile(
+      ref.read(apiProvider),
+      url: url,
+      size: size,
+      sha256: sha256,
+      part: part,
+      room: () async => await device.freeSpace() - _spare,
+      job: job,
+      onData: () => _failures = 0,
+      onProgress: (received) => _progress(job, received),
+    );
+    if (!done || !ref.mounted) return problem;
     if (_find(job.name) == null) return null;
     await part.rename(_file(item).path);
     final now = _find(job.name);
@@ -668,25 +607,10 @@ class DownloadsController extends Notifier<DownloadQueue> {
   }
 }
 
-/// SHA-256 calculé à part, pour ne pas figer l'écran. Hors de la classe : la
-/// tâche ne doit emporter que le chemin.
-Future<String> _fingerprint(String path) => Isolate.run(
-  () async => '${await sha256.bind(File(path).openRead()).first}',
-);
-
-/// Le fichier en train d'arriver, qu'on peut arrêter net.
-class _Job {
+class _Job extends FetchJob {
   _Job(this.name);
 
   final String name;
-  bool stopped = false;
-  Future<void> Function()? onStop;
-
-  void stop() {
-    if (stopped) return;
-    stopped = true;
-    unawaited(onStop?.call());
-  }
 }
 
 final downloadsProvider = NotifierProvider<DownloadsController, DownloadQueue>(
@@ -696,5 +620,13 @@ final downloadsProvider = NotifierProvider<DownloadsController, DownloadQueue>(
 /// Où le lecteur trouve un audio gardé. À part, pour l'essayer seul.
 final keptAudioProvider = Provider<Future<Uri?> Function(String resource)>(
   (ref) =>
-      (resource) => ref.read(downloadsProvider.notifier).audio(resource),
+      (resource) async =>
+          (await ref.read(keptFilesProvider)(resource))?.first.uri,
 );
+
+/// Tous les fichiers gardés d'une ressource, dans l'ordre des pages.
+final keptFilesProvider =
+    Provider<Future<List<File>?> Function(String resource)>(
+      (ref) =>
+          (resource) => ref.read(downloadsProvider.notifier).kept(resource),
+    );

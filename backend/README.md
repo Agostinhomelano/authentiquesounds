@@ -47,7 +47,8 @@ uv run ruff check .
 | `accounts` | Membres, codes e-mail, connexion, rôles |
 | `library` | Chants, versions, voix, audios, partitions et paroles : recherche et lecture |
 | `media` | Contrôle des fichiers, stockage par empreinte, envoi avec reprise |
-| `contributions` | Publication, doublons possibles, signalements |
+| `contributions` | Publication, doublons possibles, signalements, paroles corrigées ou ajoutées |
+| `playlists` | Playlists et listes d'activité |
 | `audit` | Journal des décisions |
 | `tests` | Tests de tous les modules |
 
@@ -86,6 +87,14 @@ Préfixe : `/api/v1/`
 | POST `resources/{id}/status/` | administrateur | Masquer, archiver, republier, motif obligatoire |
 | GET `reports/`, POST `reports/{id}/resolve/` | administrateur | Signalements |
 | GET `duplicates/`, POST `duplicates/{id}/decide/` ou `undo/` | administrateur | Doublons, annulables 30 jours |
+| GET `app/latest/`, `app/file/` | tous | Dernière version de l'application, publiée avec `manage.py publish_app` |
+| GET `works/{id}/cover/` | tous | Image du chant |
+| PUT, DELETE `works/{id}/cover/edit/` | administrateur, dirigeant qui a publié dans ce chant | Changer l'image, ou revenir à la partition |
+| GET, POST `lists/`, PATCH, DELETE `lists/{id}/` | membre (les siennes) | Playlists et activités. Une activité partagée est lisible par tous |
+| PUT, DELETE `lists/{id}/works/{chant}/` | propriétaire de la liste | Ajouter ou retirer un chant |
+| GET `lyrics/mine/`, PUT, DELETE `versions/{id}/lyrics/mine/` | membre | Ses paroles, pour lui seul |
+| GET `lyrics/copies/`, PATCH, DELETE `lyrics/copies/{id}/`, POST `publish/` | administrateur | Paroles des membres : modifier, supprimer, donner à tous |
+| GET `lyrics/edits/`, POST `lyrics/edits/{id}/undo/` | administrateur | Corrections faites pour tous, et retour en arrière |
 
 ### Suivre les changements
 
@@ -93,7 +102,7 @@ Le téléphone garde `seq` et le renvoie dans `since`. Tant que `more` est vrai,
 
 ### Publier
 
-Envoi `multipart/form-data` avec l'en-tête `Idempotency-Key` (un UUID gardé pour chaque nouvel essai). Un envoi contient un seul contenu : un audio, une partition ou des paroles. Réponses 409 à traiter dans l'application :
+Envoi `multipart/form-data` avec l'en-tête `Idempotency-Key` (un UUID gardé pour chaque nouvel essai). Un envoi contient un seul contenu : un audio, une partition ou des paroles. Une partition peut avoir plusieurs feuilles (PDF et photos mélangés, 100 pages au plus) ; `POST resources/{id}/files/` en ajoute à la suite, pour son auteur ou un administrateur. Réponses 409 à traiter dans l'application :
 
 | `code` | Sens | Suite |
 |---|---|---|

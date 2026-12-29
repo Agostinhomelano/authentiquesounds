@@ -234,7 +234,8 @@ void main() {
     await tester.tap(find.byTooltip('Écouter Soprano'));
     await tester.pumpAndSettle();
     expect(find.text('Soprano · Arrangement original'), findsOneWidget);
-    expect(find.text('Absente'), findsNWidgets(2));
+    // Seules les voix qui existent sont proposées.
+    expect(find.text('Ténor'), findsNothing);
     expect(find.byTooltip('Pause'), findsOneWidget);
 
     sound.advanceTo(const Duration(seconds: 45));
@@ -322,7 +323,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(stacked(), 3);
     for (var i = 0; i < 3; i++) {
-      await open('/song/w1/lyrics/text');
+      await open('/song/w1/lyrics/v1');
       expect(stacked(), 4);
       await open('/player');
       expect(stacked(), 3);

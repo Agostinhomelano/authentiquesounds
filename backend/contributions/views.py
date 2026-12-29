@@ -10,7 +10,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from common.permissions import IsAdministrator, IsLeader
-from library.models import Resource
+from library.models import Resource, Work
 from library.serializers import ResourceSerializer
 from library.views import Pagination
 
@@ -86,6 +86,43 @@ class ResourceView(APIView):
         form = serializers.EditSerializer(resource, data=request.data, partial=True)
         form.is_valid(raise_exception=True)
         resource = services.edit(pk, request.user, **form.validated_data)
+        return Response(ResourceSerializer(resource).data)
+
+
+class WorkCoverView(APIView):
+    """L'image d'un chant. La retirer remet la photo de la partition."""
+
+    permission_classes = [IsLeader]
+    parser_classes = [MultiPartParser]
+
+    def _change(self, request, pk, upload):
+        get_object_or_404(Work, pk=pk)
+        services.set_cover(pk, request.user, upload)
+        return Response(status=204)
+
+    @extend_schema(request=serializers.CoverSerializer, responses={204: None})
+    def put(self, request, pk):
+        form = serializers.CoverSerializer(data=request.data)
+        form.is_valid(raise_exception=True)
+        return self._change(request, pk, form.validated_data["file"])
+
+    @extend_schema(request=None, responses={204: None})
+    def delete(self, request, pk):
+        return self._change(request, pk, None)
+
+
+class ResourceSheetsView(APIView):
+    """La partition continue sur d'autres feuilles : les ajouter à la suite."""
+
+    permission_classes = [IsLeader]
+    parser_classes = [MultiPartParser]
+
+    @extend_schema(request=serializers.SheetsSerializer, responses=ResourceSerializer)
+    def post(self, request, pk):
+        resource = get_object_or_404(Resource.objects.visible_to(request.user), pk=pk)
+        form = serializers.SheetsSerializer(data=request.data)
+        form.is_valid(raise_exception=True)
+        resource = services.add_sheets(pk, request.user, form.validated_data["files"])
         return Response(ResourceSerializer(resource).data)
 
 

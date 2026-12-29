@@ -6,6 +6,7 @@ import '../../app.dart';
 import '../../core/theme.dart';
 import '../../core/widgets.dart';
 import '../auth/session.dart';
+import '../update/update_panel.dart';
 import 'repository.dart';
 import 'work_widgets.dart';
 
@@ -69,6 +70,7 @@ class HomePage extends ConsumerWidget {
           ),
         ),
         const SizedBox(height: 24),
+        const UpdatePanel(),
         if (member == null) ...[
           Panel(
             child: Column(
@@ -148,6 +150,13 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
           Row(
             children: [
               Expanded(child: Text('Bibliothèque', style: title(28))),
+              RoundButton(
+                'list',
+                'Playlists',
+                () => openPage(context, '/lists'),
+                background: AppColors.surfaceHigh,
+              ),
+              const SizedBox(width: 10),
               RoundButton(
                 'dl',
                 'Téléchargements',

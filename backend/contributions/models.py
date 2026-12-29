@@ -87,3 +87,22 @@ class Report(SyncedModel):
 
     def __str__(self):
         return f"{self.resource} : {self.reason}"
+
+
+class LyricsCopy(SyncedModel):
+    """Les paroles d'un membre, pour lui seul : corrigées, ou ajoutées si le chant n'en a pas."""
+
+    version = models.ForeignKey(WorkVersion, models.CASCADE, related_name="lyrics_copies")
+    member = models.ForeignKey(settings.AUTH_USER_MODEL, models.CASCADE, related_name="+")
+    text = models.TextField("paroles", max_length=20_000)
+    translation = models.TextField("traduction", max_length=20_000, blank=True)
+
+    class Meta:
+        verbose_name = "paroles personnelles"
+        verbose_name_plural = "paroles personnelles"
+        constraints = [
+            models.UniqueConstraint(fields=["version", "member"], name="lyrics_copy_once")
+        ]
+
+    def __str__(self):
+        return f"{self.version} · {self.member}"

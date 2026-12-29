@@ -1,0 +1,553 @@
+import 'dart:convert';
+import 'dart:io';
+import 'dart:ui' as ui;
+
+import 'package:authentic_sounds/core/storage/database.dart';
+import 'package:authentic_sounds/core/widgets.dart';
+import 'package:authentic_sounds/features/lists/list_sheets.dart';
+import 'package:authentic_sounds/features/lists/lists.dart';
+import 'package:drift/native.dart';
+import 'package:flutter/rendering.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:material_ui/material_ui.dart';
+
+import 'helpers.dart';
+
+/// Faux serveur qui garde vraiment les listes et les paroles corrigées.
+class Backend extends FakeServer {
+  Backend(this.works) : super({}) {
+    routes.addAll({
+      'GET works/changes/': (_) => (200, changes(works)),
+      'GET categories/': (_) => (200, <Object>[]),
+      'GET me/': (_) => (200, me),
+      'POST auth/refresh/': (_) => (200, {'access': 'a', 'refresh': 'r'}),
+      'GET lists/': (_) => (200, lists),
+      'POST lists/': (request) {
+        final json = body(request);
+        final list = {
+          'id': 'l${++_last}',
+          'date': null,
+          'is_shared': false,
+          'owner': 'Esther Kabongo',
+          'mine': true,
+          'works': <String>[],
+          ...json,
+        };
+        lists.insert(0, list);
+        _serve(list);
+        return (201, list);
+      },
+      'GET lyrics/mine/': (_) => (
+        200,
+        {
+          'copies': [for (final copy in copies.values) copy],
+          'editable': editable,
+        },
+      ),
+      'PUT versions/v1/lyrics/mine/': (request) {
+        copies['v1'] = {'version': 'v1', ...body(request)};
+        return (200, copies['v1']);
+      },
+      'DELETE versions/v1/lyrics/mine/': (_) {
+        copies.remove('v1');
+        return (204, null);
+      },
+    });
+  }
+
+  final List<Map<String, dynamic>> works;
+  final lists = <Map<String, dynamic>>[];
+  final copies = <String, Map<String, dynamic>>{};
+  List<String> editable = [];
+  Map<String, dynamic> me = member();
+  int _last = 0;
+
+  static Map<String, dynamic> body(http.Request request) =>
+      jsonDecode(request.body) as Map<String, dynamic>;
+
+  void share(Map<String, dynamic> list) {
+    lists.add(list);
+    _serve(list);
+  }
+
+  void _serve(Map<String, dynamic> list) {
+    final path = 'lists/${list['id']}/';
+    routes['PATCH $path'] = (request) => (200, list..addAll(body(request)));
+    routes['DELETE $path'] = (_) {
+      lists.remove(list);
+      return (204, null);
+    };
+    for (final work in works) {
+      final id = work['id'] as String;
+      routes['PUT ${path}works/$id/'] = (_) {
+        list['works'] = [...(list['works'] as List).where((w) => w != id), id];
+        return (200, list);
+      };
+      routes['DELETE ${path}works/$id/'] = (_) {
+        list['works'] = [...(list['works'] as List).where((w) => w != id)];
+        return (200, list);
+      };
+    }
+  }
+}
+
+void main() {
+  setUpAll(loadFonts);
+
+  late Backend server;
+
+  setUp(() {
+    server = Backend([
+      song(),
+      song(id: 'w2', title: 'Chantez au Seigneur'),
+      song(id: 'w3', title: 'Source de vie'),
+    ]);
+  });
+
+  Future<void> start(
+    WidgetTester tester, {
+    bool account = true,
+    NativeDatabase? memory,
+    Size size = const Size(360, 740),
+    FakeDevice? device,
+  }) => startApp(
+    tester,
+    server,
+    MemoryStore({
+      'intro_seen': '1',
+      if (account) ...{'refresh_token': 'r', 'member': jsonEncode(server.me)},
+    }),
+    size: size,
+    memory: memory,
+    device: device,
+  );
+
+  Future<void> tap(WidgetTester tester, Finder target) async {
+    await tester.ensureVisible(target.last);
+    await tester.pumpAndSettle();
+    await tester.tap(target.last);
+    await tester.pumpAndSettle();
+  }
+
+  Future<void> write(WidgetTester tester, String label, String text) async {
+    await tester.enterText(
+      find.descendant(
+        of: find.byWidgetPredicate((w) => w is AppField && w.label == label),
+        matching: find.byType(EditableText),
+      ),
+      text,
+    );
+    await tester.pumpAndSettle();
+  }
+
+  Future<void> capture(WidgetTester tester, String name) async {
+    if (!const bool.fromEnvironment('CAPTURES')) return;
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 300)),
+    );
+    await tester.pumpAndSettle();
+    await tester.runAsync(() async {
+      final layer =
+          tester.binding.renderViews.single.debugLayer! as OffsetLayer;
+      final image = await layer.toImage(Offset.zero & tester.view.physicalSize);
+      final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
+      File('build/captures/$name.png')
+        ..createSync(recursive: true)
+        ..writeAsBytesSync(bytes!.buffer.asUint8List());
+    });
+  }
+
+  testWidgets('playlist : créer, remplir, ranger, retirer, supprimer', (
+    tester,
+  ) async {
+    await start(tester);
+    await tap(tester, find.text('Bibliothèque'));
+    await tap(tester, find.byTooltip('Playlists'));
+    expect(find.textContaining('Aucune playlist'), findsOneWidget);
+    await tap(tester, find.byTooltip('Créer une liste'));
+    await tap(tester, find.text('Créer'));
+    expect(find.text('À remplir.'), findsOneWidget);
+    await write(tester, 'Nom', 'Je prépare');
+    await capture(tester, 'liste-nouvelle');
+    await tap(tester, find.text('Créer'));
+    // La liste neuve s'ouvre, et on y ajoute des chants.
+    await tap(tester, find.text('Ajouter des chants'));
+    await tap(tester, find.text('Source de vie'));
+    await tap(tester, find.text('Grâce infinie'));
+    await tap(tester, find.text('Chantez au Seigneur'));
+    await capture(tester, 'liste-ajouter');
+    expect(server.lists.single['works'], ['w3', 'w1', 'w2']);
+    await tap(tester, find.byTooltip('Retour'));
+    expect(find.text('3 chants'), findsOneWidget);
+    await tap(tester, find.text('Ranger'));
+    await capture(tester, 'liste-ranger');
+    final grip = find.byType(ReorderableDragStartListener).first;
+    final hold = await tester.startGesture(tester.getCenter(grip));
+    await tester.pump(const Duration(milliseconds: 50));
+    for (var i = 0; i < 8; i++) {
+      await hold.moveBy(const Offset(0, 20));
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    await hold.up();
+    await tester.pumpAndSettle();
+    expect(server.lists.single['works'], ['w1', 'w2', 'w3']);
+    await tap(tester, find.byTooltip('Retirer Chantez au Seigneur'));
+    expect(server.lists.single['works'], ['w1', 'w3']);
+    await tap(tester, find.text('Terminé'));
+    await tap(tester, find.byTooltip('Retour'));
+    expect(find.text('2 chants'), findsOneWidget);
+    await capture(tester, 'listes');
+    await tap(tester, find.byTooltip('Options pour Je prépare'));
+    await tap(tester, find.text('Supprimer la liste'));
+    await tap(tester, find.text('Supprimer'));
+    expect(server.lists, isEmpty);
+    expect(find.textContaining('Aucune playlist'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('depuis un chant : cocher, décocher, et refus du serveur', (
+    tester,
+  ) async {
+    await start(tester);
+    await tap(tester, find.text('Grâce infinie'));
+    await tap(tester, find.text('Ajouter à une liste'));
+    await tap(tester, find.text('Nouvelle liste'));
+    await tap(tester, find.text('Une activité'));
+    // Un choriste ne peut pas montrer sa liste à tous.
+    expect(find.text('Montrer à tous les membres'), findsNothing);
+    await write(tester, 'Nom', 'Concert');
+    await write(tester, 'Date (facultative)', '31/02/2027');
+    await tap(tester, find.text('Créer'));
+    expect(find.textContaining('Date invalide'), findsOneWidget);
+    await write(tester, 'Date (facultative)', '3/1/2027');
+    await tap(tester, find.text('Créer'));
+    final made = server.lists.single;
+    expect((made['date'], made['kind']), ('2027-01-03', 'ACTIVITY'));
+    expect(made['works'], ['w1']);
+    expect(made['is_shared'], false);
+    await tap(tester, find.text('Ajouter à une liste'));
+    expect(find.text('Activité · 3 janvier 2027'), findsOneWidget);
+    await capture(tester, 'chant-listes');
+    await tap(tester, find.text('Concert'));
+    expect(made['works'], isEmpty);
+    server.offline = true;
+    await tap(tester, find.text('Concert'));
+    expect(find.textContaining('Pas de connexion'), findsOneWidget);
+    expect(
+      tester.widget<SongMark>(find.byType(SongMark)).present,
+      isFalse,
+    ); // l'écran dit la vérité
+  });
+
+  testWidgets('activité partagée : lisible par tous, même hors ligne', (
+    tester,
+  ) async {
+    server.share({
+      'id': 'c1',
+      'kind': 'ACTIVITY',
+      'title': 'Concert de janvier',
+      'date': '2027-01-03',
+      'is_shared': true,
+      'owner': 'Jean Mukendi',
+      'mine': false,
+      'works': ['w2', 'retiré'],
+    });
+    final folder = Directory.systemTemp.createTempSync('lists');
+    addTearDown(() => folder.deleteSync(recursive: true));
+    final file = File('${folder.path}/s.sqlite');
+    Future<void> look() async {
+      await tap(tester, find.text('Bibliothèque'));
+      await tap(tester, find.byTooltip('Playlists'));
+      await tap(tester, find.text('Activités'));
+      expect(
+        find.text('1 chant · 3 janvier 2027 · par Jean Mukendi'),
+        findsOneWidget,
+      );
+      expect(find.byTooltip('Options pour Concert de janvier'), findsNothing);
+      await tap(tester, find.text('Concert de janvier'));
+      expect(find.text('Chantez au Seigneur'), findsWidgets);
+      expect(find.text('Ajouter des chants'), findsNothing);
+      expect(find.text('Ranger'), findsNothing);
+    }
+
+    await start(tester, memory: NativeDatabase(file));
+    await look();
+    await capture(tester, 'activite');
+    await tester.pumpWidget(const SizedBox());
+    server.offline = true;
+    await start(tester, memory: NativeDatabase(file));
+    await look();
+  });
+
+  testWidgets('un dirigeant montre son activité à tous', (tester) async {
+    server.me = member({'role': 'DIRIGEANT'});
+    await start(tester);
+    await tap(tester, find.text('Profil'));
+    await tap(tester, find.text('Playlists et activités'));
+    await tap(tester, find.text('Activités'));
+    await tap(tester, find.byTooltip('Créer une liste'));
+    await write(tester, 'Nom', 'Répétition');
+    await tap(tester, find.byType(Switch));
+    await capture(tester, 'activite-nouvelle');
+    await tap(tester, find.text('Créer'));
+    expect(server.lists.single['is_shared'], true);
+    expect(find.text('Activité · visible par tous'), findsOneWidget);
+  });
+
+  testWidgets('sans compte : on propose la connexion', (tester) async {
+    await start(tester, account: false);
+    await tap(tester, find.text('Grâce infinie'));
+    expect(find.byTooltip('Changer l’image'), findsNothing);
+    await tap(tester, find.text('Ajouter à une liste'));
+    expect(find.text('Mot de passe'), findsOneWidget);
+    expect(server.paths, isNot(contains('GET lists/')));
+  });
+
+  testWidgets('grands caractères : rien ne déborde', (tester) async {
+    tester.platformDispatcher.textScaleFactorTestValue = 1.6;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    server.me = member({'role': 'DIRIGEANT'});
+    await start(tester, size: const Size(320, 640));
+    await tap(tester, find.text('Grâce infinie'));
+    await tap(tester, find.text('Ajouter à une liste'));
+    await tap(tester, find.text('Nouvelle liste'));
+    await tap(tester, find.text('Une activité'));
+    await write(tester, 'Nom', 'Répétition générale du concert');
+    await tap(tester, find.text('Créer'));
+    await tap(tester, find.text('Ajouter à une liste'));
+    await tester.tapAt(const Offset(10, 20));
+    await tester.pumpAndSettle();
+    await tap(tester, find.byTooltip('Retour'));
+    await tap(tester, find.text('Bibliothèque'));
+    await tap(tester, find.byTooltip('Playlists'));
+    await tap(tester, find.text('Activités'));
+    await tap(tester, find.text('Répétition générale du concert'));
+    await tap(tester, find.text('Ranger'));
+    await capture(tester, 'liste-gros');
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('paroles : ma version, même hors ligne, puis celle de tous', (
+    tester,
+  ) async {
+    await start(tester);
+    await tap(tester, find.text('Grâce infinie'));
+    await tap(tester, find.text('Lire les paroles'));
+    server.offline = true;
+    await tap(tester, find.text('Corriger les paroles'));
+    expect(find.text('Enregistrer pour tout le monde'), findsNothing);
+    await write(tester, 'Paroles', 'Mes mots à moi');
+    await capture(tester, 'paroles-corriger');
+    await tap(tester, find.text('Enregistrer pour moi seul'));
+    expect(find.text('Mes mots à moi'), findsOneWidget);
+    expect(server.copies, isEmpty);
+    await capture(tester, 'paroles-ma-version');
+    await tap(tester, find.text('Version de tous'));
+    expect(find.text('Mes mots à moi'), findsNothing);
+    // Le réseau revient : la correction part toute seule.
+    server.offline = false;
+    tester.binding
+      ..handleAppLifecycleStateChanged(AppLifecycleState.inactive)
+      ..handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pumpAndSettle();
+    expect(server.copies['v1']!['text'], 'Mes mots à moi');
+    await tap(tester, find.text('Ma version'));
+    await tap(tester, find.text('Supprimer ma version'));
+    expect(server.copies, isEmpty);
+    expect(find.text('Ma version'), findsNothing);
+  });
+
+  testWidgets('chant sans paroles : j’ajoute les miennes, même hors ligne', (
+    tester,
+  ) async {
+    server.works[0] = song(resources: [resource('r1', 'AUDIO', voice: 'A')]);
+    await start(tester);
+    await tap(tester, find.text('Grâce infinie'));
+    server.offline = true;
+    await tap(tester, find.text('Ajouter des paroles'));
+    await tap(tester, find.text('Enregistrer pour moi seul'));
+    expect(find.text('À remplir.'), findsOneWidget);
+    await write(tester, 'Paroles', 'Je les ai écrites');
+    await tap(tester, find.text('Enregistrer pour moi seul'));
+    expect(find.text('1 couplet · ma version'), findsOneWidget);
+    await capture(tester, 'paroles-ajoutees');
+    await tap(tester, find.text('Lire les paroles'));
+    expect(find.text('Je les ai écrites'), findsOneWidget);
+    expect(find.text('Version de tous'), findsNothing);
+    await tap(tester, find.text('Supprimer ma version'));
+    expect(find.text('Ajouter des paroles'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('paroles : la personne qui a posté corrige pour tous', (
+    tester,
+  ) async {
+    server
+      ..me = member({'role': 'DIRIGEANT'})
+      ..editable = ['r2'];
+    Map<String, dynamic>? sent;
+    server.routes['PATCH resources/r2/'] = (request) {
+      sent = Backend.body(request);
+      return (200, <String, Object>{});
+    };
+    await start(tester);
+    await tap(tester, find.text('Grâce infinie'));
+    await tap(tester, find.text('Lire les paroles'));
+    await tap(tester, find.text('Corriger les paroles'));
+    await write(tester, 'Paroles', 'Pour tous');
+    // Quitter par erreur ne perd rien.
+    await tap(tester, find.byTooltip('Retour'));
+    await tap(tester, find.text('Continuer'));
+    await tap(tester, find.text('Enregistrer pour tout le monde'));
+    expect(sent!['text'], 'Pour tous');
+    expect(server.copies, isEmpty);
+    expect(find.text('Corriger les paroles'), findsOneWidget);
+  });
+
+  testWidgets('administrateur : voir, reprendre et supprimer', (tester) async {
+    server.me = member({'role': 'ADMIN'});
+    final done = <String>[];
+    server.routes.addAll({
+      'GET lyrics/edits/': (_) => (
+        200,
+        {
+          'next': null,
+          'results': [
+            {
+              'id': 'e1',
+              'title': 'Grâce infinie',
+              'member': 'Jean Mukendi',
+              'created_at': '2026-12-29T08:00:00Z',
+              'before': {'text': 'Avant'},
+              'after': {'text': 'Après'},
+              'is_current': true,
+            },
+          ],
+        },
+      ),
+      'GET lyrics/copies/': (_) => (
+        200,
+        {
+          'next': null,
+          'results': [
+            {
+              'id': 'k1',
+              'version': 'v1',
+              'title': 'Source de vie',
+              'member': 'Ruth Ilunga',
+              'updated_at': '2026-12-29T08:00:00Z',
+              'text': 'Version de Ruth',
+              'translation': '',
+              'original': 'Texte de tous',
+              'original_translation': '',
+            },
+          ],
+        },
+      ),
+      for (final call in [
+        'POST lyrics/edits/e1/undo/',
+        'POST lyrics/copies/k1/publish/',
+        'PATCH lyrics/copies/k1/',
+        'DELETE lyrics/copies/k1/',
+      ])
+        call: (_) {
+          done.add(call);
+          return (200, <String, Object>{});
+        },
+    });
+    await start(tester);
+    await tap(tester, find.text('Profil'));
+    await tap(tester, find.text('Paroles corrigées'));
+    await capture(tester, 'corrections');
+    await tap(tester, find.text('Grâce infinie'));
+    expect(find.text('Avant'), findsOneWidget);
+    expect(find.text('Après'), findsOneWidget);
+    await tap(tester, find.text('Annuler cette correction'));
+    await tap(tester, find.text('Versions personnelles'));
+    await tap(tester, find.text('Source de vie'));
+    expect(find.text('Texte de tous'), findsOneWidget);
+    await capture(tester, 'correction-membre');
+    await tap(tester, find.text('Mettre pour tout le monde'));
+    await tap(tester, find.text('Source de vie'));
+    await tap(tester, find.text('Modifier'));
+    await write(tester, 'Paroles', 'Revu');
+    await tap(tester, find.text('Enregistrer'));
+    await tap(tester, find.text('Source de vie'));
+    await tap(tester, find.text('Supprimer'));
+    await tap(tester, find.text('Supprimer'));
+    expect(done, [
+      'POST lyrics/edits/e1/undo/',
+      'POST lyrics/copies/k1/publish/',
+      'PATCH lyrics/copies/k1/',
+      'DELETE lyrics/copies/k1/',
+    ]);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('image : celle du serveur, et un dirigeant la change', (
+    tester,
+  ) async {
+    server
+      ..me = member({'role': 'DIRIGEANT'})
+      ..works.first['cover'] = '/api/v1/works/w1/cover/?v=abc';
+    var asked = 0;
+    server.routes['GET works/w1/cover/'] = (_) {
+      asked++;
+      return (200, onePixel);
+    };
+    http.Request? sent;
+    server.routes['PUT works/w1/cover/edit/'] = (request) {
+      sent = request;
+      return (204, null);
+    };
+    var picked = false;
+    await startApp(
+      tester,
+      server,
+      MemoryStore({
+        'intro_seen': '1',
+        'refresh_token': 'r',
+        'member': jsonEncode(server.me),
+      }),
+      picture: () async => picked ? onePixel : null,
+    );
+    expect(asked, 1);
+    expect(find.byType(Image), findsWidgets);
+    await tap(tester, find.text('Grâce infinie'));
+    await tap(tester, find.byTooltip('Changer l’image'));
+    await capture(tester, 'image');
+    await tap(tester, find.text('Choisir une photo')); // et renonce
+    expect(sent, isNull);
+    picked = true;
+    await tap(tester, find.text('Choisir une photo'));
+    expect(sent!.headers['content-type'], startsWith('multipart/form-data'));
+    expect(find.text('L’image du chant est changée.'), findsOneWidget);
+  });
+
+  test('dates : lecture et ordre des activités', () {
+    expect(parseDay('3/1/2027'), '2027-01-03');
+    expect(parseDay('29-02-2027'), isNull);
+    expect(parseDay('demain'), isNull);
+    SongList at(String id, String? date) => SongList({'id': id, 'date': date});
+    expect(
+      byDate([
+        at('passé', '2026-12-01'),
+        at('sans', null),
+        at('loin', '2027-03-01'),
+        at('demain', '2026-12-30'),
+        at('aujourd’hui', '2026-12-29'),
+      ], DateTime(2026, 12, 29, 18)).map((list) => list.id),
+      ['aujourd’hui', 'demain', 'loin', 'sans', 'passé'],
+    );
+  });
+
+  test('listes gardées : une ligne par membre', () async {
+    final database = AppDatabase(NativeDatabase.memory());
+    addTearDown(database.close);
+    await database.keepSheet('lists:a', '1');
+    await database.keepSheet('lists:a', '2');
+    expect(await database.readSheet('lists:a'), '2');
+    expect(await database.readSheet('lists:b'), isNull);
+  });
+}

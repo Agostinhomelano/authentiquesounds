@@ -84,6 +84,8 @@ class ApiException implements Exception {
   String toString() => message;
 }
 
+typedef _Upload = ({List<int> bytes, String name});
+
 /// Petites valeurs privées, dans le stockage chiffré du téléphone.
 class SecretStore {
   const SecretStore();
@@ -138,6 +140,9 @@ class ApiClient {
   Future<dynamic> get(String path, [Map<String, dynamic>? query]) =>
       _send('GET', path, query: query);
 
+  /// Une adresse ouverte à tous, appelée sans la session.
+  Future<dynamic> getPublic(String path) => _send('GET', path, public: true);
+
   /// `public` : adresse de connexion, à appeler sans jeton.
   Future<dynamic> post(
     String path,
@@ -147,6 +152,15 @@ class ApiClient {
 
   Future<dynamic> patch(String path, Map<String, dynamic> json) =>
       _send('PATCH', path, json: json);
+
+  Future<dynamic> put(String path, [Map<String, dynamic>? json]) =>
+      _send('PUT', path, json: json);
+
+  Future<dynamic> delete(String path) => _send('DELETE', path);
+
+  /// Envoie un fichier, dans le champ « file ».
+  Future<dynamic> upload(String path, List<int> bytes, String name) =>
+      _send('PUT', path, file: (bytes: bytes, name: name));
 
   /// Ouvre un fichier du serveur sans le charger en mémoire. `url` vient d'une
   /// fiche. Le contenu arrive au fil de l'eau, ou s'interrompt par une
@@ -178,10 +192,11 @@ class ApiClient {
     String path, {
     Map<String, dynamic>? query,
     Map<String, dynamic>? json,
+    _Upload? file,
     bool public = false,
   }) async {
     Future<http.Response> send(String? token) =>
-        _raw(method, path, query, json, token);
+        _raw(method, path, query, json, token, file);
     final response = await (public ? send(null) : _authorized(send));
     final text = utf8.decode(response.bodyBytes);
     if (response.statusCode >= 400) {
@@ -200,13 +215,14 @@ class ApiClient {
     String path,
     Map<String, dynamic>? query,
     Map<String, dynamic>? json,
-    String? token,
-  ) async {
+    String? token, [
+    _Upload? file,
+  ]) async {
     var uri = Uri.parse('$apiUrl/api/v1/$path');
     if (query != null && query.isNotEmpty) {
       uri = uri.replace(queryParameters: query);
     }
-    final response = await _start(method, uri, token, json: json);
+    final response = await _start(method, uri, token, json: json, file: file);
     try {
       return await http.Response.fromStream(response).timeout(_timeout);
     } on http.ClientException {
@@ -221,14 +237,24 @@ class ApiClient {
     Uri uri,
     String? token, {
     Map<String, dynamic>? json,
+    _Upload? file,
     Map<String, String> headers = const {},
   }) async {
-    final request = http.Request(method, uri)..headers.addAll(headers);
-    if (token != null) request.headers['Authorization'] = 'Bearer $token';
-    if (json != null) {
-      request.headers['Content-Type'] = 'application/json';
-      request.body = jsonEncode(json);
+    final http.BaseRequest request;
+    if (file != null) {
+      request = http.MultipartRequest(method, uri)
+        ..files.add(
+          http.MultipartFile.fromBytes('file', file.bytes, filename: file.name),
+        );
+    } else {
+      request = http.Request(method, uri);
+      if (json != null) {
+        request.headers['Content-Type'] = 'application/json';
+        (request as http.Request).body = jsonEncode(json);
+      }
     }
+    request.headers.addAll(headers);
+    if (token != null) request.headers['Authorization'] = 'Bearer $token';
     try {
       return await _http.send(request).timeout(_timeout);
     } on http.ClientException {

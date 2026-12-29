@@ -16,7 +16,7 @@ class Voice {
     );
   }
 
-  /// Toujours montrées, même absentes. FULL : tout le chœur.
+  /// Les voix de base. FULL : tout le chœur.
   static const main = [
     Voice('FULL', 'Complet', 0),
     Voice('S', 'Soprano', 10),
@@ -40,7 +40,17 @@ class Work {
       category = json['category'] as String?,
       audio = (json['audio'] as List).cast(),
       score = (json['score'] as List).cast(),
-      hasLyrics = json['has_lyrics'] as bool;
+      hasLyrics = json['has_lyrics'] as bool,
+      // Absente d'une fiche gardée par une ancienne version.
+      cover = json['cover'] as String? ?? '',
+      files = {
+        // Le téléphone garde la fiche entière de chaque chant.
+        for (final version in json['versions'] as List? ?? const [])
+          for (final resource in Version.fromJson(
+            version as Map<String, dynamic>,
+          ).downloadable)
+            resource.id,
+      };
 
   final String id;
   final String title;
@@ -50,6 +60,12 @@ class Work {
   final List<String> audio;
   final List<String> score;
   final bool hasLyrics;
+
+  /// Adresse de son image, sans le nom du serveur. Vide : aucune.
+  final String cover;
+
+  /// Ses audios et ses partitions, toutes versions comprises.
+  final Set<String> files;
 
   String get byline => author.isNotEmpty
       ? author
@@ -92,29 +108,24 @@ class Version {
   final String arranger;
   final List<Resource> resources;
 
-  /// Voix à montrer, dans l'ordre du chœur. Une voix divisée laisse la place à
-  /// ses divisions, sauf si elle a aussi ses propres fichiers.
-  List<Voice> get voices {
-    final found = {
-      for (final resource in resources)
-        if (resource.kind != 'LYRICS') resource.voice: resource.part,
-    };
-    final divided = {
-      for (final voice in found.values)
-        if (voice.family != voice.code) voice.family,
-    };
-    return [
-      for (final voice in Voice.main)
-        if (!found.containsKey(voice.code) && !divided.contains(voice.code))
-          voice,
-      ...found.values,
-    ]..sort((a, b) => a.position.compareTo(b.position));
-  }
+  /// Les voix qui ont un audio ou une partition, dans l'ordre du chœur.
+  List<Voice> get voices => {
+    for (final resource in resources)
+      if (resource.kind != 'LYRICS') resource.voice: resource.part,
+  }.values.toList()..sort((a, b) => a.position.compareTo(b.position));
 
   /// Un audio par voix au plus, dans l'ordre du chœur.
   List<Resource> get audios => [
     for (final voice in voices) ?find('AUDIO', voice.code),
   ];
+
+  /// La partition commune, puis celles des voix.
+  List<Resource> get scores => [
+    for (final voice in voices) ?find('SCORE', voice.code),
+  ];
+
+  /// Ce qui se télécharge. Les paroles sont toujours sur le téléphone.
+  List<Resource> get downloadable => [...audios, ...scores];
 
   Resource? get lyrics =>
       resources.where((resource) => resource.kind == 'LYRICS').firstOrNull;
@@ -144,6 +155,9 @@ class Resource {
       part = Voice.fromJson(json),
       text = json['text'] as String,
       language = json['language'] as String,
+      // Absents d'une fiche gardée par une ancienne version.
+      translation = json['translation'] as String? ?? '',
+      translationLanguage = json['translation_language'] as String? ?? '',
       syncGroup = json['sync_group_id'] as String?,
       files = [
         for (final file in json['files'] as List)
@@ -165,6 +179,8 @@ class Resource {
   final Voice part;
   final String text;
   final String language;
+  final String translation;
+  final String translationLanguage;
 
   /// Les voix d'un même groupe ont été enregistrées ensemble.
   final String? syncGroup;
@@ -186,6 +202,13 @@ class Resource {
 
   String get voice => part.code;
 
+  /// « Soprano », « Partition » ou « Partition Soprano ».
+  String get name => kind != 'SCORE'
+      ? part.name
+      : voice == 'FULL'
+      ? 'Partition'
+      : 'Partition ${part.name}';
+
   String get duration {
     final seconds = (durationMs / 1000).round();
     return '${seconds ~/ 60}:${'${seconds % 60}'.padLeft(2, '0')}';
@@ -200,7 +223,8 @@ class Strophe {
   final bool refrain;
 }
 
-/// Une ligne vide sépare les strophes. « Refrain » au-dessus marque le refrain.
+/// Une ligne vide sépare les strophes. « Refrain » au-dessus marque le refrain,
+/// et « [Dies irae] » donne un autre nom à la strophe.
 List<Strophe> parseLyrics(String text) {
   final strophes = <Strophe>[];
   var verse = 0;
@@ -211,6 +235,11 @@ List<Strophe> parseLyrics(String text) {
   for (final block in text.replaceAll('\r\n', '\n').split(RegExp(r'\n\s*\n'))) {
     final lines = block.trim().split('\n').map((l) => l.trim()).toList();
     if (lines.first.isEmpty) continue;
+    final named = RegExp(r'^\[(.+)\]$').firstMatch(lines.first);
+    if (named != null && lines.length > 1) {
+      strophes.add(Strophe(named[1]!.trim(), lines.skip(1).join('\n')));
+      continue;
+    }
     final match = heading.firstMatch(lines.first);
     if (match != null && lines.length > 1) lines.removeAt(0);
     final kind = match?[1]!.toLowerCase() ?? 'couplet';

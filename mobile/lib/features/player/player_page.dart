@@ -6,7 +6,10 @@ import 'package:material_ui/material_ui.dart';
 import '../../app.dart';
 import '../../core/theme.dart';
 import '../../core/widgets.dart';
+import '../auth/session.dart';
+import '../library/covers.dart';
 import '../library/models.dart';
+import '../library/my_lyrics.dart';
 import 'player.dart';
 
 class PlayerPage extends ConsumerWidget {
@@ -46,17 +49,18 @@ class PlayerPage extends ConsumerWidget {
     Playback now,
     PlayerController player,
   ) {
-    final lyrics = now.version.lyrics;
     final cover = min(272.0, MediaQuery.sizeOf(context).height * .32);
     return [
-      Center(child: Cover(now.work.id, size: cover, radius: 24)),
+      Center(child: SongCover(now.work, size: cover, radius: 24)),
       const SizedBox(height: 20),
       Semantics(header: true, child: Text(now.work.title, style: title(29))),
       const SizedBox(height: 4),
       Text(now.subtitle, style: body(14.5, 500, AppColors.textSoft)),
       const SizedBox(height: 18),
-      _Voices(now, player.chooseVoice),
-      const SizedBox(height: 14),
+      if (now.version.audios.length > 1) ...[
+        _Voices(now, player.chooseVoice),
+        const SizedBox(height: 14),
+      ],
       if (now.failed) ...[
         ErrorPanel(
           'Impossible de lire ce chant. Vérifie ton réseau.',
@@ -75,17 +79,33 @@ class PlayerPage extends ConsumerWidget {
           _Jump('ahead10', 'Avancer de 10 secondes', player.forward),
         ],
       ),
-      if (lyrics != null) ...[
-        const SizedBox(height: 22),
-        AppButton(
-          'Paroles',
-          icon: 'text',
-          secondary: true,
-          onPressed: () =>
-              openPage(context, '/song/${now.work.id}/lyrics/${lyrics.id}'),
-        ),
-      ],
+      const SizedBox(height: 22),
+      _LyricsButton(now.work, now.version),
     ];
+  }
+}
+
+/// Ouvre les paroles, ou propose d'en ajouter quand il n'y en a pas.
+class _LyricsButton extends ConsumerWidget {
+  const _LyricsButton(this.work, this.version);
+
+  final WorkDetail work;
+  final Version version;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final exists =
+        version.lyrics != null ||
+        ref.watch(sessionProvider).member != null &&
+            ref.watch(myLyricsProvider).value?.of(version.id) != null;
+    return AppButton(
+      exists ? 'Paroles' : 'Ajouter des paroles',
+      icon: 'text',
+      secondary: true,
+      onPressed: () => exists
+          ? openPage(context, '/song/${work.id}/lyrics/${version.id}')
+          : addLyrics(context, ref, work, version),
+    );
   }
 }
 
@@ -233,10 +253,10 @@ class _Voices extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final voices = now.version.voices;
+    final voices = [for (final audio in now.version.audios) audio.part];
     // Cinq voix tiennent sur une ligne. Au-delà, quatre par ligne pour que
     // « Soprano 1 » reste lisible.
-    final perLine = voices.length <= 5 ? 5 : 4;
+    final perLine = voices.length <= 5 ? voices.length : 4;
     return Column(
       spacing: 6,
       children: [
@@ -258,35 +278,20 @@ class _Voices extends StatelessWidget {
 
   Widget _button(Voice voice) {
     final Voice(:code, :name) = voice;
-    final exists = now.version.find('AUDIO', code) != null;
     final on = code == now.audio.voice;
-    final color = on
-        ? AppColors.ebony
-        : exists
-        ? AppColors.text
-        : AppColors.textSoft;
+    final color = on ? AppColors.ebony : AppColors.text;
     return Semantics(
       button: true,
       selected: on,
-      enabled: exists,
-      label: exists ? name : '$name, absente',
+      label: name,
       excludeSemantics: true,
-      onTap: exists ? () => onChoose(code) : null,
+      onTap: () => onChoose(code),
       child: Material(
-        color: on
-            ? AppColors.amber
-            : exists
-            ? AppColors.surfaceHigh
-            : Colors.transparent,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(14),
-          side: exists
-              ? BorderSide.none
-              : const BorderSide(color: AppColors.line, width: 1.5),
-        ),
+        color: on ? AppColors.amber : AppColors.surfaceHigh,
+        borderRadius: BorderRadius.circular(14),
         child: InkWell(
           borderRadius: BorderRadius.circular(14),
-          onTap: exists ? () => onChoose(code) : null,
+          onTap: () => onChoose(code),
           child: SizedBox(
             height: 64,
             child: Padding(
@@ -296,22 +301,19 @@ class _Voices extends StatelessWidget {
                 children: [
                   _fit(Text(name, style: body(13.5, 700, color))),
                   const SizedBox(height: 4),
-                  if (exists)
-                    SizedBox(
-                      height: 14,
-                      width: 40,
-                      child: Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        spacing: 2,
-                        children: [
-                          for (final width
-                              in _strings[voice.family] ?? const [2.0])
-                            Container(height: width, color: color),
-                        ],
-                      ),
-                    )
-                  else
-                    _fit(Text('Absente', style: body(11.5, 500, color))),
+                  SizedBox(
+                    height: 14,
+                    width: 40,
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      spacing: 2,
+                      children: [
+                        for (final width
+                            in _strings[voice.family] ?? const [2.0])
+                          Container(height: width, color: color),
+                      ],
+                    ),
+                  ),
                 ],
               ),
             ),

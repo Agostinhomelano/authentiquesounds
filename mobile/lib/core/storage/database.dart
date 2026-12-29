@@ -70,12 +70,33 @@ class Settings extends Table {
   Set<Column> get primaryKey => {name};
 }
 
-@DriftDatabase(tables: [Songs, Categories, SyncStates, Downloads, Settings])
+/// Listes et corrections d'un membre, en JSON, pour les lire sans réseau.
+@DataClassName('KeptSheetRow')
+class KeptSheets extends Table {
+  TextColumn get name => text()();
+  TextColumn get sheet => text()();
+
+  @override
+  Set<Column> get primaryKey => {name};
+}
+
+@DriftDatabase(
+  tables: [Songs, Categories, SyncStates, Downloads, Settings, KeptSheets],
+)
 class AppDatabase extends _$AppDatabase {
   AppDatabase([QueryExecutor? executor]) : super(executor ?? openDatabase());
 
+  Future<String?> readSheet(String name) =>
+      (select(keptSheets)..where((row) => row.name.equals(name)))
+          .map((row) => row.sheet)
+          .getSingleOrNull();
+
+  Future<void> keepSheet(String name, String sheet) =>
+      into(keptSheets)
+          .insertOnConflictUpdate(KeptSheetRow(name: name, sheet: sheet));
+
   @override
-  int get schemaVersion => 2;
+  int get schemaVersion => 3;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -88,6 +109,7 @@ class AppDatabase extends _$AppDatabase {
         await update(syncStates)
             .write(const SyncStatesCompanion(seq: Value(0)));
       }
+      if (from < 3) await migrator.createTable(keptSheets);
     },
   );
 }

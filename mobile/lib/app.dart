@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'core/theme.dart';
 import 'core/widgets.dart';
+import 'features/admin/lyrics_changes_page.dart';
 import 'features/admin/structures_page.dart';
 import 'features/auth/code_page.dart';
 import 'features/auth/intro_pages.dart';
@@ -15,8 +16,10 @@ import 'features/downloads/downloads.dart';
 import 'features/downloads/downloads_page.dart';
 import 'features/library/home_page.dart';
 import 'features/library/lyrics_page.dart';
+import 'features/library/score_page.dart';
 import 'features/library/search_page.dart';
 import 'features/library/song_page.dart';
+import 'features/lists/lists_pages.dart';
 import 'features/player/lock_screen.dart';
 import 'features/player/mini_player.dart';
 import 'features/player/player.dart';
@@ -78,7 +81,7 @@ final routerProvider = Provider<GoRouter>((ref) {
       if (session.member != null && _outside.contains(here)) return '/home';
       // Confort seulement : c'est Django qui refuse les droits.
       if (here.startsWith('/account') && session.member == null ||
-          here.startsWith('/structures') &&
+          (here.startsWith('/structures') || here == '/lyrics-changes') &&
               !(session.member?.isAdministrator ?? false)) {
         return '/home';
       }
@@ -119,11 +122,33 @@ final routerProvider = Provider<GoRouter>((ref) {
         path: '/downloads',
         builder: (_, _) => const WithOfflineLine(DownloadsPage()),
       ),
+      GoRoute(
+        path: '/lists',
+        builder: (_, _) => const WithOfflineLine(ListsPage()),
+        routes: [
+          GoRoute(
+            path: ':id',
+            builder: (_, state) =>
+                WithOfflineLine(ListPage(state.pathParameters['id']!)),
+            routes: [
+              GoRoute(
+                path: 'add',
+                builder: (_, state) =>
+                    AddSongsPage(state.pathParameters['id']!),
+              ),
+            ],
+          ),
+        ],
+      ),
       GoRoute(path: '/settings', builder: (_, _) => const SettingsPage()),
       GoRoute(path: '/account', builder: (_, _) => const EditProfilePage()),
       GoRoute(
         path: '/account/password',
         builder: (_, _) => const PasswordPage(),
+      ),
+      GoRoute(
+        path: '/lyrics-changes',
+        builder: (_, _) => const LyricsChangesPage(),
       ),
       GoRoute(
         path: '/structures',
@@ -147,10 +172,17 @@ final routerProvider = Provider<GoRouter>((ref) {
             WithOfflineLine(SongPage(state.pathParameters['id']!)),
         routes: [
           GoRoute(
-            path: 'lyrics/:resource',
-            builder: (_, state) => LyricsPage(
+            path: 'score/:resource',
+            builder: (_, state) => ScorePage(
               state.pathParameters['id']!,
               state.pathParameters['resource']!,
+            ),
+          ),
+          GoRoute(
+            path: 'lyrics/:version',
+            builder: (_, state) => LyricsPage(
+              state.pathParameters['id']!,
+              state.pathParameters['version']!,
             ),
           ),
         ],

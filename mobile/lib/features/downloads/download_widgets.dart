@@ -131,7 +131,7 @@ Future<bool> confirmErase(BuildContext context, String question) async =>
         backgroundColor: AppColors.surface,
         title: Text(question, style: title(21)),
         content: Text(
-          'Pour l’écouter sans Internet, il faudra le télécharger à nouveau.',
+          'Pour le retrouver sans Internet, il faudra le télécharger à nouveau.',
           style: body(14.5, 400, AppColors.textSoft),
         ),
         actions: [
@@ -191,7 +191,7 @@ class _DownloadSheetState extends ConsumerState<_DownloadSheet> {
     // Reste à demander : jamais demandé, en pause ou en échec.
     final left = [
       for (final version in widget.versions)
-        for (final audio in version.audios)
+        for (final audio in version.downloadable)
           if (queue.of(audio.id).isEmpty ||
               queue
                   .of(audio.id)
@@ -219,7 +219,7 @@ class _DownloadSheetState extends ConsumerState<_DownloadSheet> {
           shrinkWrap: true,
           padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
           children: [
-            Text('Écouter sans Internet', style: title(22)),
+            Text('Garder sur le téléphone', style: title(22)),
             const SizedBox(height: 4),
             Text(widget.work.title, style: body(14, 500, AppColors.textSoft)),
             const SizedBox(height: 12),
@@ -255,7 +255,7 @@ class _DownloadSheetState extends ConsumerState<_DownloadSheet> {
                     style: body(14, 700, AppColors.amber),
                   ),
                 ),
-              for (final audio in version.audios)
+              for (final audio in version.downloadable)
                 _VoiceDownload(
                   audio,
                   Transfer([...queue.of(audio.id)], queue.blocked),
@@ -286,7 +286,7 @@ class _VoiceDownload extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final name = audio.part.name;
+    final name = audio.name;
     final asked = transfer.items.isNotEmpty;
     final done = asked && transfer.status == DownloadStatus.done;
     void remove() => ref.read(downloadsProvider.notifier).remove(audio.id);
@@ -309,7 +309,7 @@ class _VoiceDownload extends ConsumerWidget {
                     style: body(
                       13,
                       500,
-                      done ? AppColors.honey : AppColors.textSoft,
+                      done ? AppColors.kept : AppColors.textSoft,
                     ),
                   ),
               ],
@@ -344,7 +344,100 @@ class _VoiceDownload extends ConsumerWidget {
   }
 }
 
-/// Bouton de la fiche : il dit aussi où en est le téléchargement.
+/// Ce qui est déjà sur le téléphone, parmi des audios et des partitions.
+enum Kept {
+  none,
+  some,
+  all;
+
+  static Kept of(DownloadQueue queue, Set<String> resources) {
+    final state = <String, bool>{};
+    for (final item in queue.items) {
+      if (!resources.contains(item.resource)) continue;
+      state[item.resource] = (state[item.resource] ?? true) && item.isDone;
+    }
+    final done = state.values.where((ready) => ready).length;
+    return done == 0
+        ? none
+        : done == resources.length
+        ? all
+        : some;
+  }
+}
+
+/// Vert et coché : tout est là. Entouré de vert : une partie seulement.
+/// Rien sans compte, car ces fichiers ne s'ouvrent pas.
+Kept watchKept(WidgetRef ref, Set<String> resources) =>
+    ref.watch(sessionProvider.select((s) => s.member == null))
+    ? Kept.none
+    : ref.watch(downloadsProvider.select((q) => Kept.of(q, resources)));
+
+/// Petit signe posé sur l'image d'un chant.
+class KeptBadge extends StatelessWidget {
+  const KeptBadge(this.kept, {super.key, required this.child});
+
+  final Kept kept;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => Stack(
+    clipBehavior: Clip.none,
+    children: [
+      child,
+      if (kept != Kept.none)
+        Positioned(
+          right: -4,
+          bottom: -4,
+          child: Container(
+            width: 24,
+            height: 24,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: kept == Kept.all ? AppColors.kept : AppColors.ebony,
+              border: Border.all(
+                color: kept == Kept.all ? AppColors.ebony : AppColors.kept,
+                width: 2,
+              ),
+            ),
+            child: AppIcon(
+              kept == Kept.all ? 'check' : 'dl',
+              size: 13,
+              color: kept == Kept.all ? AppColors.ebony : AppColors.kept,
+            ),
+          ),
+        ),
+    ],
+  );
+}
+
+/// Le même signe en toutes lettres.
+class KeptLabel extends StatelessWidget {
+  const KeptLabel(this.kept, {super.key});
+
+  final Kept kept;
+
+  @override
+  Widget build(BuildContext context) => Row(
+    mainAxisSize: MainAxisSize.min,
+    spacing: 4,
+    children: [
+      AppIcon(
+        kept == Kept.all ? 'check' : 'dl',
+        size: 14,
+        color: AppColors.kept,
+      ),
+      Flexible(
+        child: Text(
+          kept == Kept.all ? 'Téléchargé' : 'En partie téléchargé',
+          style: body(12.5, 700, AppColors.kept),
+        ),
+      ),
+    ],
+  );
+}
+
+/// Bouton de la fiche : sa couleur dit si le chant est sur le téléphone.
 class SongDownloadButton extends ConsumerWidget {
   const SongDownloadButton(this.work, this.version, {super.key});
 
@@ -353,11 +446,11 @@ class SongDownloadButton extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final audios = version.audios;
-    if (audios.isEmpty) return const SizedBox.shrink();
+    final ids = {for (final resource in version.downloadable) resource.id};
+    if (ids.isEmpty) return const SizedBox.shrink();
+    final kept = watchKept(ref, ids);
     final (:label, :icon) = ref.watch(
       downloadsProvider.select((queue) {
-        final ids = {for (final audio in audios) audio.id};
         final items = [
           for (final item in queue.items)
             if (ids.contains(item.resource)) item,
@@ -372,19 +465,22 @@ class SongDownloadButton extends ConsumerWidget {
             icon: transfer.status == DownloadStatus.failed ? 'warn' : 'dl',
           );
         }
-        final kept = {for (final item in items) item.resource}.length;
-        return (
-          label: kept == audios.length
-              ? 'Disponible hors ligne'
-              : '$kept voix sur ${audios.length} hors ligne',
-          icon: 'check',
-        );
+        final ready = {for (final item in items) item.resource}.length;
+        return kept == Kept.all
+            ? (label: 'Téléchargé', icon: 'check')
+            : (label: '$ready sur ${ids.length} téléchargés', icon: 'dl');
       }),
     );
     return AppButton(
       label,
       icon: icon,
       secondary: true,
+      fill: kept == Kept.all ? AppColors.kept : null,
+      ink: switch (kept) {
+        Kept.all => AppColors.ebony,
+        Kept.some => AppColors.kept,
+        Kept.none => null,
+      },
       onPressed: () => openDownloads(context, ref, work, [version]),
     );
   }

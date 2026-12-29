@@ -13,6 +13,9 @@ abstract final class AppColors {
   static const text = Color(0xFFFBF1E6);
   static const textSoft = Color(0xFFCDB6A3);
   static const textOnWood = Color(0xFFEBCDB0);
+
+  /// Déjà sur le téléphone.
+  static const kept = Color(0xFF9BD48A);
   static const error = Color(0xFFFF9C87);
 }
 

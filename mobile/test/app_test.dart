@@ -220,7 +220,7 @@ void main() {
   testWidgets('fiche d’un chant, puis ses paroles agrandies', (tester) async {
     await startApp(tester, server(), MemoryStore(visitor));
     await tapText(tester, 'Grâce infinie');
-    expect(find.text('Audio 4:12 · pas de partition'), findsOneWidget);
+    expect(find.text('Audio 4:12'), findsOneWidget);
     expect(find.text('2 couplets · refrain · Français'), findsOneWidget);
     await tapText(tester, 'Lire les paroles');
     expect(find.text('Couplet 2'), findsOneWidget);
@@ -233,6 +233,40 @@ void main() {
     await tester.tap(find.byTooltip('Retour'));
     await tester.pumpAndSettle();
     expect(find.text('Lire les paroles'), findsOneWidget);
+  });
+
+  testWidgets('paroles : original, traduction, ou les deux', (tester) async {
+    final latin = {
+      ...resource(
+        'r2',
+        'LYRICS',
+        text: '[Dies irae]\nDies iræ, dies illa\n\n[Tuba mirum]\nTuba mirum',
+        translation:
+            '[Dies irae]\nJour de colère\n\n[Tuba mirum]\nLa trompette',
+      ),
+      'language': 'Latin',
+    };
+    final fake = server({
+      'GET works/changes/': (_) => (
+        200,
+        changes([
+          song(resources: [latin]),
+        ]),
+      ),
+    });
+    await startApp(tester, fake, MemoryStore(visitor));
+    await tapText(tester, 'Grâce infinie');
+    expect(find.textContaining('Latin · traduction'), findsOneWidget);
+    await tapText(tester, 'Lire les paroles');
+    expect(find.text('Tuba mirum'), findsNWidgets(2)); // le nom et le texte
+    expect(find.text('Jour de colère'), findsNothing);
+    await tapText(tester, 'Français');
+    expect(find.text('Dies iræ, dies illa'), findsNothing);
+    expect(find.text('Jour de colère'), findsOneWidget);
+    await tapText(tester, 'Les deux');
+    expect(find.text('Dies iræ, dies illa'), findsOneWidget);
+    expect(find.text('La trompette'), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('recherche : attend la fin de la frappe et filtre', (

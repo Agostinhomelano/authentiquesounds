@@ -1585,6 +1585,214 @@ class SettingsCompanion extends UpdateCompanion<SettingRow> {
   }
 }
 
+class $KeptSheetsTable extends KeptSheets
+    with TableInfo<$KeptSheetsTable, KeptSheetRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $KeptSheetsTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _nameMeta = const VerificationMeta('name');
+  @override
+  late final GeneratedColumn<String> name = GeneratedColumn<String>(
+    'name',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _sheetMeta = const VerificationMeta('sheet');
+  @override
+  late final GeneratedColumn<String> sheet = GeneratedColumn<String>(
+    'sheet',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [name, sheet];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'kept_sheets';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<KeptSheetRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('name')) {
+      context.handle(
+        _nameMeta,
+        name.isAcceptableOrUnknown(data['name']!, _nameMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_nameMeta);
+    }
+    if (data.containsKey('sheet')) {
+      context.handle(
+        _sheetMeta,
+        sheet.isAcceptableOrUnknown(data['sheet']!, _sheetMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_sheetMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {name};
+  @override
+  KeptSheetRow map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return KeptSheetRow(
+      name: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}name'],
+      )!,
+      sheet: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}sheet'],
+      )!,
+    );
+  }
+
+  @override
+  $KeptSheetsTable createAlias(String alias) {
+    return $KeptSheetsTable(attachedDatabase, alias);
+  }
+}
+
+class KeptSheetRow extends DataClass implements Insertable<KeptSheetRow> {
+  final String name;
+  final String sheet;
+  const KeptSheetRow({required this.name, required this.sheet});
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['name'] = Variable<String>(name);
+    map['sheet'] = Variable<String>(sheet);
+    return map;
+  }
+
+  KeptSheetsCompanion toCompanion(bool nullToAbsent) {
+    return KeptSheetsCompanion(name: Value(name), sheet: Value(sheet));
+  }
+
+  factory KeptSheetRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return KeptSheetRow(
+      name: serializer.fromJson<String>(json['name']),
+      sheet: serializer.fromJson<String>(json['sheet']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'name': serializer.toJson<String>(name),
+      'sheet': serializer.toJson<String>(sheet),
+    };
+  }
+
+  KeptSheetRow copyWith({String? name, String? sheet}) =>
+      KeptSheetRow(name: name ?? this.name, sheet: sheet ?? this.sheet);
+  KeptSheetRow copyWithCompanion(KeptSheetsCompanion data) {
+    return KeptSheetRow(
+      name: data.name.present ? data.name.value : this.name,
+      sheet: data.sheet.present ? data.sheet.value : this.sheet,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('KeptSheetRow(')
+          ..write('name: $name, ')
+          ..write('sheet: $sheet')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(name, sheet);
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is KeptSheetRow &&
+          other.name == this.name &&
+          other.sheet == this.sheet);
+}
+
+class KeptSheetsCompanion extends UpdateCompanion<KeptSheetRow> {
+  final Value<String> name;
+  final Value<String> sheet;
+  final Value<int> rowid;
+  const KeptSheetsCompanion({
+    this.name = const Value.absent(),
+    this.sheet = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  KeptSheetsCompanion.insert({
+    required String name,
+    required String sheet,
+    this.rowid = const Value.absent(),
+  }) : name = Value(name),
+       sheet = Value(sheet);
+  static Insertable<KeptSheetRow> custom({
+    Expression<String>? name,
+    Expression<String>? sheet,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (name != null) 'name': name,
+      if (sheet != null) 'sheet': sheet,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  KeptSheetsCompanion copyWith({
+    Value<String>? name,
+    Value<String>? sheet,
+    Value<int>? rowid,
+  }) {
+    return KeptSheetsCompanion(
+      name: name ?? this.name,
+      sheet: sheet ?? this.sheet,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (name.present) {
+      map['name'] = Variable<String>(name.value);
+    }
+    if (sheet.present) {
+      map['sheet'] = Variable<String>(sheet.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('KeptSheetsCompanion(')
+          ..write('name: $name, ')
+          ..write('sheet: $sheet, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
 abstract class _$AppDatabase extends GeneratedDatabase {
   _$AppDatabase(QueryExecutor e) : super(e);
   $AppDatabaseManager get managers => $AppDatabaseManager(this);
@@ -1593,6 +1801,7 @@ abstract class _$AppDatabase extends GeneratedDatabase {
   late final $SyncStatesTable syncStates = $SyncStatesTable(this);
   late final $DownloadsTable downloads = $DownloadsTable(this);
   late final $SettingsTable settings = $SettingsTable(this);
+  late final $KeptSheetsTable keptSheets = $KeptSheetsTable(this);
   @override
   Iterable<TableInfo<Table, Object?>> get allTables =>
       allSchemaEntities.whereType<TableInfo<Table, Object?>>();
@@ -1603,6 +1812,7 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     syncStates,
     downloads,
     settings,
+    keptSheets,
   ];
 }
 
@@ -2539,6 +2749,151 @@ typedef $$SettingsTableProcessedTableManager =
       SettingRow,
       PrefetchHooks Function()
     >;
+typedef $$KeptSheetsTableCreateCompanionBuilder = KeptSheetsCompanion Function({
+  required String name,
+  required String sheet,
+  Value<int> rowid,
+});
+typedef $$KeptSheetsTableUpdateCompanionBuilder = KeptSheetsCompanion Function({
+  Value<String> name,
+  Value<String> sheet,
+  Value<int> rowid,
+});
+
+class $$KeptSheetsTableFilterComposer
+    extends Composer<_$AppDatabase, $KeptSheetsTable> {
+  $$KeptSheetsTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get name => $composableBuilder(
+    column: $table.name,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get sheet => $composableBuilder(
+    column: $table.sheet,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$KeptSheetsTableOrderingComposer
+    extends Composer<_$AppDatabase, $KeptSheetsTable> {
+  $$KeptSheetsTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get name => $composableBuilder(
+    column: $table.name,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get sheet => $composableBuilder(
+    column: $table.sheet,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$KeptSheetsTableAnnotationComposer
+    extends Composer<_$AppDatabase, $KeptSheetsTable> {
+  $$KeptSheetsTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get name =>
+      $composableBuilder(column: $table.name, builder: (column) => column);
+
+  GeneratedColumn<String> get sheet =>
+      $composableBuilder(column: $table.sheet, builder: (column) => column);
+}
+
+class $$KeptSheetsTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          $KeptSheetsTable,
+          KeptSheetRow,
+          $$KeptSheetsTableFilterComposer,
+          $$KeptSheetsTableOrderingComposer,
+          $$KeptSheetsTableAnnotationComposer,
+          $$KeptSheetsTableCreateCompanionBuilder,
+          $$KeptSheetsTableUpdateCompanionBuilder,
+          (
+            KeptSheetRow,
+            BaseReferences<_$AppDatabase, $KeptSheetsTable, KeptSheetRow>,
+          ),
+          KeptSheetRow,
+          PrefetchHooks Function()
+        > {
+  $$KeptSheetsTableTableManager(_$AppDatabase db, $KeptSheetsTable table)
+    : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$KeptSheetsTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$KeptSheetsTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$KeptSheetsTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback: ({
+            Value<String> name = const Value.absent(),
+            Value<String> sheet = const Value.absent(),
+            Value<int> rowid = const Value.absent(),
+          }) => KeptSheetsCompanion(name: name, sheet: sheet, rowid: rowid),
+          createCompanionCallback:
+              ({
+                required String name,
+                required String sheet,
+                Value<int> rowid = const Value.absent(),
+              }) => KeptSheetsCompanion.insert(
+                name: name,
+                sheet: sheet,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$KeptSheetsTable, KeptSheetRow>(table),
+                  BaseReferences<_$AppDatabase, $KeptSheetsTable, KeptSheetRow>(
+                    db,
+                    table,
+                    e,
+                  ),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$KeptSheetsTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      $KeptSheetsTable,
+      KeptSheetRow,
+      $$KeptSheetsTableFilterComposer,
+      $$KeptSheetsTableOrderingComposer,
+      $$KeptSheetsTableAnnotationComposer,
+      $$KeptSheetsTableCreateCompanionBuilder,
+      $$KeptSheetsTableUpdateCompanionBuilder,
+      (
+        KeptSheetRow,
+        BaseReferences<_$AppDatabase, $KeptSheetsTable, KeptSheetRow>,
+      ),
+      KeptSheetRow,
+      PrefetchHooks Function()
+    >;
 
 class $AppDatabaseManager {
   final _$AppDatabase _db;
@@ -2553,4 +2908,6 @@ class $AppDatabaseManager {
       $$DownloadsTableTableManager(_db, _db.downloads);
   $$SettingsTableTableManager get settings =>
       $$SettingsTableTableManager(_db, _db.settings);
+  $$KeptSheetsTableTableManager get keptSheets =>
+      $$KeptSheetsTableTableManager(_db, _db.keptSheets);
 }

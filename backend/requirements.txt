@@ -29,6 +29,7 @@ pycparser==3.12 ; implementation_name != 'PyPy'
 pygments==2.21.1
 pyjwt==2.15.1
 pypdf==7.4.2
+pypdfium2==5.16.1
 pytest==9.2.0
 pytest-django==4.14.0
 pytest-xdist==3.9.0

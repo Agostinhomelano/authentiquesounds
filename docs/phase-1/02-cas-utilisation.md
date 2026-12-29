@@ -96,7 +96,7 @@ flowchart LR
 
 **Autres cas**
 
-- Voix sans audio : elle reste visible, marquée « Absente ».
+- Voix sans audio : le lecteur ne la montre pas (décision D15).
 - Changement de voix pendant l'écoute : la nouvelle piste démarre au début. Garder la même position n'est permis que pour des pistes vérifiées comme synchronisées.
 - Appel entrant ou casque débranché : pause automatique.
 
@@ -133,7 +133,7 @@ flowchart LR
 **Autres cas**
 
 - Espace insuffisant ou limite atteinte : le téléchargement ne démarre pas, avec un message clair.
-- Réglage « Wi-Fi uniquement » : le téléchargement attend.
+- Réglage « Wi-Fi uniquement » activé (éteint au départ) : le téléchargement attend le Wi-Fi.
 - Ressource masquée plus tard par un administrateur : elle est retirée à la prochaine synchronisation.
 
 ## CU-06 Publier une ressource

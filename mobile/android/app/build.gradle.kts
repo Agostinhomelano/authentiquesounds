@@ -1,8 +1,16 @@
+import java.util.Base64
+
 plugins {
     id("com.android.application")
     // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
     id("dev.flutter.flutter-gradle-plugin")
 }
+
+// http:// seulement si l'application est fabriquée pour un serveur d'essai en
+// http://. Avec un vrai serveur en https://, Android le refuse.
+val plainServer = (findProperty("dart-defines") as String?).orEmpty()
+    .split(",").filter { it.isNotEmpty() }
+    .any { String(Base64.getDecoder().decode(it)).startsWith("API_URL=http://") }
 
 android {
     namespace = "cd.enaa.authentic_sounds"
@@ -26,6 +34,7 @@ android {
         // flag during build.
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+        manifestPlaceholders["plainServer"] = plainServer.toString()
     }
 
     buildTypes {
@@ -33,8 +42,17 @@ android {
             // TODO: Add your own signing config for the release build.
             // Signing with the debug keys for now, so `flutter run --release` works.
             signingConfig = signingConfigs.getByName("debug")
+            // Certaines icônes sont demandées par leur nom : Android les croirait
+            // inutiles et les retirerait.
+            isMinifyEnabled = false
+            isShrinkResources = false
         }
     }
+
+    // Bibliothèques compressées : deux fois moins à télécharger pour les membres.
+    packaging { jniLibs { useLegacyPackaging = true } }
+
+    lint { checkReleaseBuilds = false }
 }
 
 kotlin {

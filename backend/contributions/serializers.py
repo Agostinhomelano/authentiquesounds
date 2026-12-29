@@ -27,6 +27,8 @@ class PublishSerializer(serializers.Serializer):
     performers = serializers.CharField(max_length=200, required=False, allow_blank=True)
     text = serializers.CharField(max_length=20_000, required=False)
     language = serializers.CharField(max_length=30, required=False, allow_blank=True)
+    translation = serializers.CharField(max_length=20_000, required=False, allow_blank=True)
+    translation_language = serializers.CharField(max_length=30, required=False, allow_blank=True)
     similar_choice = serializers.ChoiceField(
         choices=["DISTINCT", "UNSURE"],
         required=False,
@@ -58,6 +60,10 @@ class PublishSerializer(serializers.Serializer):
                 raise serializers.ValidationError({"voice": "Les paroles n'ont pas de voix."})
         elif "text" in attrs:
             raise serializers.ValidationError({"text": "Le texte est réservé aux paroles."})
+        elif attrs.get("translation") or attrs.get("translation_language"):
+            raise serializers.ValidationError(
+                {"translation": "La traduction est réservée aux paroles."}
+            )
         return attrs
 
     def for_service(self):
@@ -98,7 +104,17 @@ class EditSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = Resource
-        fields = ["label", "performers", "text", "language"]
+        fields = [
+            "label", "performers", "text", "language", "translation", "translation_language",
+        ]  # fmt: skip
+
+
+class SheetsSerializer(serializers.Serializer):
+    files = serializers.ListField(child=serializers.FileField(), allow_empty=False, max_length=100)
+
+
+class CoverSerializer(serializers.Serializer):
+    file = serializers.FileField()
 
 
 class StatusSerializer(serializers.Serializer):

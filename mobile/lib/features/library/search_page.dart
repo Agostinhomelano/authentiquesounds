@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -16,33 +14,9 @@ class SearchPage extends ConsumerStatefulWidget {
 }
 
 class _SearchPageState extends ConsumerState<SearchPage> {
-  final _input = TextEditingController();
-  Timer? _pause;
   String _search = '';
   String? _kind;
   String? _voice;
-
-  @override
-  void dispose() {
-    _pause?.cancel();
-    _input.dispose();
-    super.dispose();
-  }
-
-  // On attend une petite pause dans la frappe avant de chercher.
-  void _typed(String value) {
-    _pause?.cancel();
-    _pause = Timer(
-      const Duration(milliseconds: 350),
-      () => setState(() => _search = value.trim()),
-    );
-  }
-
-  void _clear() {
-    _pause?.cancel();
-    _input.clear();
-    setState(() => _search = '');
-  }
 
   Widget _filter(String label, List<Widget> choices) => Padding(
     padding: const EdgeInsets.only(bottom: 10),
@@ -80,44 +54,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
           const SizedBox(height: 20),
           Text('Recherche', style: title(28)),
           const SizedBox(height: 16),
-          Container(
-            padding: const EdgeInsets.only(left: 14),
-            decoration: BoxDecoration(
-              color: AppColors.surface,
-              borderRadius: BorderRadius.circular(14),
-              border: Border.all(color: AppColors.amber, width: 1.5),
-            ),
-            child: Row(
-              children: [
-                const AppIcon('search', size: 20, color: AppColors.amber),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Semantics(
-                    label: 'Rechercher un chant',
-                    child: TextField(
-                      controller: _input,
-                      onChanged: _typed,
-                      autocorrect: false,
-                      textInputAction: TextInputAction.search,
-                      style: body(16.5),
-                      decoration: InputDecoration(
-                        border: InputBorder.none,
-                        hintText: 'Titre, auteur, paroles…',
-                        hintStyle: body(16.5, 400, AppColors.textSoft),
-                      ),
-                    ),
-                  ),
-                ),
-                RoundButton(
-                  'x',
-                  'Effacer',
-                  _clear,
-                  color: AppColors.textSoft,
-                  iconSize: 18,
-                ),
-              ],
-            ),
-          ),
+          SearchField((search) => setState(() => _search = search)),
           const SizedBox(height: 20),
           _filter('Ressource', [
             for (final (code, label) in const [

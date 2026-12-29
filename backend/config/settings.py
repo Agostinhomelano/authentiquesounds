@@ -29,6 +29,7 @@ INSTALLED_APPS = [
     "media",
     "library",
     "contributions",
+    "playlists",
 ]
 
 MIDDLEWARE = [

@@ -9,6 +9,8 @@ import 'package:flutter_svg/flutter_svg.dart';
 
 import '../../core/theme.dart';
 import '../../core/widgets.dart';
+import '../library/covers.dart';
+import '../library/models.dart';
 import 'player.dart';
 import 'sound.dart';
 
@@ -19,7 +21,15 @@ class LockScreen extends BaseAudioHandler {
   Playback? _now;
   String? _shown;
 
-  void connect(PlayerController player) => _player = player;
+  Future<Uri?> Function(Work work)? _pictureOf;
+
+  void connect(
+    PlayerController player,
+    Future<Uri?> Function(Work work) pictureOf,
+  ) {
+    _player = player;
+    _pictureOf = pictureOf;
+  }
 
   void show(Playback? now, Duration position) {
     _now = now;
@@ -39,7 +49,7 @@ class LockScreen extends BaseAudioHandler {
     final key = '${item.id} ${item.duration}';
     if (key != _shown) {
       _shown = key;
-      unawaited(_showItem(item, now.work.id, key));
+      unawaited(_showItem(item, now.work, key));
     }
     playbackState.add(
       PlaybackState(
@@ -59,9 +69,15 @@ class LockScreen extends BaseAudioHandler {
     );
   }
 
-  Future<void> _showItem(MediaItem item, String workId, String key) async {
+  Future<void> _showItem(MediaItem item, Work work, String key) async {
     mediaItem.add(item);
-    final cover = await _cover(workId);
+    Uri? cover;
+    try {
+      cover = await _pictureOf?.call(work);
+    } on Exception {
+      // Hors ligne, et image jamais vue : le dessin la remplace.
+    }
+    cover ??= await _drawing(work.id);
     // La voix a pu changer pendant le dessin de la pochette.
     if (cover != null && key == _shown) {
       mediaItem.add(item.copyWith(artUri: cover));
@@ -119,7 +135,7 @@ class LockScreen extends BaseAudioHandler {
 }
 
 /// Android demande une image : la pochette dessinée est convertie une fois.
-Future<Uri?> _cover(String workId) async {
+Future<Uri?> _drawing(String workId) async {
   if (kIsWeb) return null;
   try {
     final asset = Cover.assetOf(workId);
@@ -176,7 +192,10 @@ final lockScreenProvider = Provider<LockScreen?>((ref) => null);
 final lockScreenLinkProvider = Provider<void>((ref) {
   final screen = ref.watch(lockScreenProvider);
   if (screen == null) return;
-  screen.connect(ref.watch(playerProvider.notifier));
+  screen.connect(
+    ref.watch(playerProvider.notifier),
+    (work) => ref.read(coverStoreProvider).fileOf(work),
+  );
   ref.listen(
     playerProvider,
     (_, now) => screen.show(now, ref.read(soundProvider).position),

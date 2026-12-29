@@ -314,6 +314,7 @@ void main() {
   });
 
   test('Wi-Fi uniquement : les données mobiles ne servent pas', () async {
+    await downloads.setWifiOnly(true);
     final hold = server.hold = Completer();
     await add(['a']);
     await until(() => item('a').received == 100000);
@@ -328,9 +329,10 @@ void main() {
     await done('a');
     device.changes.add(Network.none);
     await until(() => now().blocked == Blocked.offline);
+    await downloads.setWifiOnly(true);
     box.dispose();
     await open();
-    await until(() => !now().wifiOnly); // le réglage est gardé
+    await until(() => now().wifiOnly); // le réglage est gardé
   });
 
   test('sans place ou au-delà de la limite, rien ne démarre', () async {
