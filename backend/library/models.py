@@ -212,11 +212,13 @@ class ResourceQuerySet(models.QuerySet):
         return self.filter(status=Status.PUBLISHED)
 
     def visible_to(self, user):
+        """Les partitions sont réservées aux dirigeants et aux administrateurs."""
         if not user.is_authenticated:
-            return self.published()
+            return self.published().exclude(kind=Kind.SCORE)
         if user.is_administrator:
             return self
-        return self.filter(Q(status=Status.PUBLISHED) | Q(contributor=user))
+        seen = self.filter(Q(status=Status.PUBLISHED) | Q(contributor=user))
+        return seen if user.can_publish else seen.exclude(kind=Kind.SCORE)
 
 
 class Resource(SyncedModel):

@@ -2,14 +2,19 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../app.dart';
+import '../../core/loading.dart';
 import '../../core/theme.dart';
 import '../../core/widgets.dart';
+import '../admin/reports_page.dart';
 import '../auth/session.dart';
 import '../downloads/download_widgets.dart';
+import '../lists/heart.dart';
 import '../lists/list_sheets.dart';
+import '../people/portrait.dart';
 import '../player/mini_player.dart';
 import '../player/player.dart';
 import 'covers.dart';
+import 'manage.dart';
 import 'models.dart';
 import 'my_lyrics.dart';
 import 'repository.dart';
@@ -41,14 +46,24 @@ class _SongPageState extends ConsumerState<SongPage> {
       bottom: ref.watch(playerProvider) == null ? null : const MiniPlayer(),
       onRefresh: () => refreshSongs(context, ref),
       children: [
-        Align(
-          alignment: Alignment.centerLeft,
-          child: RoundButton(
-            'back',
-            'Retour',
-            () => goBack(context),
-            background: AppColors.ebony,
-          ),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            RoundButton(
+              'back',
+              'Retour',
+              () => goBack(context),
+              background: AppColors.ebony,
+            ),
+            if (work != null)
+              Row(
+                spacing: 8,
+                children: [
+                  HeartButton(work.id, background: AppColors.ebony),
+                  SongMenu(work),
+                ],
+              ),
+          ],
         ),
         const SizedBox(height: 18),
         if (song.hasError && !song.isLoading)
@@ -57,10 +72,7 @@ class _SongPageState extends ConsumerState<SongPage> {
             onRetry: () => ref.invalidate(workProvider(widget.id)),
           )
         else if (work == null)
-          const Padding(
-            padding: EdgeInsets.all(60),
-            child: Center(child: CircularProgressIndicator()),
-          )
+          const Padding(padding: EdgeInsets.all(60), child: SoundLoader())
         else
           ..._content(context, work),
       ],
@@ -164,7 +176,16 @@ class _SongPageState extends ConsumerState<SongPage> {
         Text(work.description, style: body(15, 400, AppColors.textSoft)),
         const SizedBox(height: 24),
       ],
-      _Contributors(version.resources),
+      if (version.resources.isNotEmpty) ...[
+        _Contributors(version.resources),
+        const SizedBox(height: 10),
+        Center(
+          child: LinkButton(
+            'Signaler un problème',
+            () => reportProblem(context, ref, version),
+          ),
+        ),
+      ],
     ];
   }
 }
@@ -376,9 +397,21 @@ class _Contributors extends StatelessWidget {
             style: body(16, 700),
           ),
           for (final person in people) ...[
-            _line(
-              'user',
-              [person['name'], person['ministry']].nonNulls.join(', '),
+            Row(
+              children: [
+                Portrait(
+                  person['name'] as String,
+                  person['photo'] as String?,
+                  size: 40,
+                ),
+                const SizedBox(width: 11),
+                Expanded(
+                  child: Text(
+                    [person['name'], person['ministry']].nonNulls.join(', '),
+                    style: body(14.5),
+                  ),
+                ),
+              ],
             ),
             if (person['community'] != null)
               _line(

@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../app.dart';
 import '../../core/api.dart';
+import '../../core/loading.dart';
 import '../../core/theme.dart';
 import '../../core/widgets.dart';
 import '../auth/login_page.dart';
@@ -51,72 +52,125 @@ void addToList(BuildContext context, WidgetRef ref, Work work) {
   _open<void>(context, _ChooseLists(work));
 }
 
-class _ChooseLists extends ConsumerWidget {
+class _ChooseLists extends ConsumerStatefulWidget {
   const _ChooseLists(this.work);
 
   final Work work;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<_ChooseLists> createState() => _ChooseListsState();
+}
+
+class _ChooseListsState extends ConsumerState<_ChooseLists> with FormSending {
+  /// Listes cochées ou décochées ici. Rien n'est envoyé avant « Valider ».
+  final _changed = <String>{};
+
+  void _save(Iterable<SongList> mine) => submit(() async {
+    for (final list in mine.toList()) {
+      if (!_changed.contains(list.id)) continue;
+      await ref
+          .read(listsProvider.notifier)
+          .put(
+            list,
+            widget.work.id,
+            present: !list.works.contains(widget.work.id),
+          );
+      _changed.remove(list.id);
+    }
+    if (!mounted) return;
+    showMessage(context, 'Listes mises à jour.');
+    Navigator.pop(context);
+  });
+
+  @override
+  Widget build(BuildContext context) {
     final lists = ref.watch(listsProvider);
-    final mine = lists.value?.where((list) => list.mine);
+    final mine = lists.value?.where((list) => list.mine && !list.isFavorites);
     return SafeArea(
       child: ConstrainedBox(
         constraints: BoxConstraints(
           maxHeight: MediaQuery.sizeOf(context).height * .8,
         ),
-        child: ListView(
-          shrinkWrap: true,
+        child: Padding(
           padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
-          children: [
-            Text('Ajouter à une liste', style: title(22)),
-            const SizedBox(height: 4),
-            Text(work.title, style: body(14, 500, AppColors.textSoft)),
-            const SizedBox(height: 12),
-            if (mine == null)
-              lists.hasError
-                  ? ErrorPanel(
-                      '${lists.error}',
-                      onRetry: () => ref.invalidate(listsProvider),
-                    )
-                  : const Center(child: CircularProgressIndicator())
-            else if (mine.isEmpty)
-              Text(
-                'Aucune liste pour le moment.',
-                style: body(15, 400, AppColors.textSoft),
-              )
-            else
-              for (final list in mine) _line(context, ref, list),
-            const SizedBox(height: 14),
-            AppButton(
-              'Nouvelle liste',
-              icon: 'plus',
-              onPressed: () async {
-                final made = await openListForm(context, work: work);
-                if (made == null || !context.mounted) return;
-                showMessage(context, 'Ajouté à « ${made.title} ».');
-                Navigator.pop(context);
-              },
-            ),
-          ],
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Flexible(
+                child: ListView(
+                  shrinkWrap: true,
+                  children: [
+                    Text('Ajouter à une liste', style: title(22)),
+                    const SizedBox(height: 4),
+                    Text(
+                      widget.work.title,
+                      style: body(14, 500, AppColors.textSoft),
+                    ),
+                    const SizedBox(height: 12),
+                    if (mine == null)
+                      lists.hasError
+                          ? ErrorPanel(
+                              '${lists.error}',
+                              onRetry: () => ref.invalidate(listsProvider),
+                            )
+                          : const SoundLoader()
+                    else if (mine.isEmpty)
+                      Text(
+                        'Aucune liste pour le moment.',
+                        style: body(15, 400, AppColors.textSoft),
+                      )
+                    else
+                      for (final list in mine) _line(list),
+                    const SizedBox(height: 6),
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: LinkButton('Nouvelle liste', () async {
+                        final made = await openListForm(
+                          context,
+                          work: widget.work,
+                        );
+                        if (made == null || !context.mounted) return;
+                        showMessage(context, 'Ajouté à « ${made.title} ».');
+                        // D'autres listes cochées attendent encore « Valider ».
+                        if (_changed.isEmpty) Navigator.pop(context);
+                      }),
+                    ),
+                  ],
+                ),
+              ),
+              if (error != null) ...[
+                const SizedBox(height: 10),
+                ErrorPanel(error!.message),
+              ],
+              if (mine != null && mine.isNotEmpty) ...[
+                const SizedBox(height: 14),
+                AppButton(
+                  'Valider',
+                  busy: busy,
+                  onPressed: _changed.isEmpty ? null : () => _save(mine),
+                ),
+              ],
+            ],
+          ),
         ),
       ),
     );
   }
 
-  Widget _line(BuildContext context, WidgetRef ref, SongList list) {
-    final present = list.works.contains(work.id);
+  Widget _line(SongList list) {
+    final present =
+        list.works.contains(widget.work.id) != _changed.contains(list.id);
     return MergeSemantics(
       child: Semantics(
         checked: present,
         child: InkWell(
           borderRadius: BorderRadius.circular(12),
-          onTap: () => tryChange(
-            context,
-            () => ref
-                .read(listsProvider.notifier)
-                .put(list, work.id, present: !present),
-          ),
+          onTap: busy
+              ? null
+              : () => setState(() {
+                  if (!_changed.remove(list.id)) _changed.add(list.id);
+                }),
           child: ConstrainedBox(
             constraints: const BoxConstraints(minHeight: 56),
             child: Row(
@@ -148,7 +202,53 @@ class _ChooseLists extends ConsumerWidget {
   }
 }
 
-/// Coché : le chant est dans la liste.
+/// Une réponse à cocher, avec ce qu'elle entraîne.
+class ChoiceRow extends StatelessWidget {
+  const ChoiceRow(
+    this.text,
+    this.details,
+    this.selected,
+    this.onTap, {
+    super.key,
+  });
+
+  final String text;
+  final String? details;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    button: true,
+    selected: selected,
+    child: InkWell(
+      borderRadius: BorderRadius.circular(12),
+      onTap: onTap,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 60),
+        child: Row(
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(text, style: body(15.5, 600)),
+                  if (details case final details?)
+                    Text(details, style: body(13, 400, AppColors.textSoft)),
+                ],
+              ),
+            ),
+            const SizedBox(width: 12),
+            SongMark(selected),
+          ],
+        ),
+      ),
+    ),
+  );
+}
+
+/// Rond à cocher.
 class SongMark extends StatelessWidget {
   const SongMark(this.present, {super.key});
 
@@ -164,11 +264,9 @@ class SongMark extends StatelessWidget {
       color: present ? AppColors.amber : null,
       border: present ? null : Border.all(color: AppColors.line, width: 1.5),
     ),
-    child: AppIcon(
-      present ? 'check' : 'plus',
-      size: 18,
-      color: present ? AppColors.ebony : AppColors.text,
-    ),
+    child: present
+        ? const AppIcon('check', size: 18, color: AppColors.ebony)
+        : null,
   );
 }
 

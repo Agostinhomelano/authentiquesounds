@@ -10,12 +10,12 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from common.permissions import IsAdministrator, IsLeader
-from library.models import Resource, Work
+from library.models import Resource, Status, Work
 from library.serializers import ResourceSerializer
 from library.views import Pagination
 
 from . import serializers, services
-from .models import Contribution, Decision, DuplicateCandidate, Report
+from .models import Contribution, Decision, DuplicateCandidate, Removal, Report
 
 
 class ContributionView(generics.ListAPIView):
@@ -31,7 +31,7 @@ class ContributionView(generics.ListAPIView):
         return (
             Contribution.objects.filter(author=self.request.user)
             .select_related(
-                "resource__version__work", "resource__voice__parent", "resource__contributor"
+                "resource__version__work", "resource__voice__parent", "resource__contributor__photo"
             )
             .select_related("resource__community", "resource__district", "resource__ministry")
             .prefetch_related("resource__files__media")
@@ -88,6 +88,66 @@ class ResourceView(APIView):
         resource = services.edit(pk, request.user, **form.validated_data)
         return Response(ResourceSerializer(resource).data)
 
+    @extend_schema(request=None, responses={204: None})
+    def delete(self, request, pk):
+        """À la corbeille : un administrateur peut le restaurer."""
+        get_object_or_404(Resource.objects.visible_to(request.user), pk=pk)
+        services.remove_resource(pk, request.user)
+        return Response(status=204)
+
+
+class WorkEditView(APIView):
+    """La fiche d'un chant : ce que je peux y changer, la corriger, la supprimer."""
+
+    permission_classes = [IsLeader]
+
+    @extend_schema(responses=serializers.RightsSerializer)
+    def get(self, request, pk):
+        work = get_object_or_404(Work, pk=pk)
+        mine = Resource.objects.filter(version__work=work).exclude(status=Status.ARCHIVED)
+        if not request.user.is_administrator:
+            mine = mine.filter(contributor=request.user)
+        data = {
+            "work": services.may_change_work(work, request.user),
+            "resources": mine.values_list("pk", flat=True),
+        }
+        return Response(serializers.RightsSerializer(data).data)
+
+    @extend_schema(request=serializers.WorkEditSerializer, responses=serializers.WorkEditSerializer)
+    def patch(self, request, pk):
+        work = get_object_or_404(Work, pk=pk)
+        form = serializers.WorkEditSerializer(work, data=request.data, partial=True)
+        form.is_valid(raise_exception=True)
+        work = services.edit_work(pk, request.user, **form.validated_data)
+        return Response(serializers.WorkEditSerializer(work).data)
+
+    @extend_schema(request=None, responses={204: None})
+    def delete(self, request, pk):
+        """À la corbeille : un administrateur peut le restaurer."""
+        get_object_or_404(Work, pk=pk)
+        services.remove_work(pk, request.user)
+        return Response(status=204)
+
+
+class TrashView(generics.ListAPIView):
+    """Ce qui a été supprimé et pas encore restauré."""
+
+    permission_classes = [IsAdministrator]
+    serializer_class = serializers.RemovalSerializer
+    pagination_class = Pagination
+    queryset = Removal.objects.filter(restored_at=None).select_related(
+        "work", "resource__voice", "resource__version", "removed_by"
+    )
+
+
+class TrashRestoreView(APIView):
+    permission_classes = [IsAdministrator]
+
+    @extend_schema(request=None, responses=serializers.RemovalSerializer)
+    def post(self, request, pk):
+        get_object_or_404(Removal, pk=pk)
+        return Response(serializers.RemovalSerializer(services.restore(pk, request.user)).data)
+
 
 class WorkCoverView(APIView):
     """L'image d'un chant. La retirer remet la photo de la partition."""
@@ -112,7 +172,7 @@ class WorkCoverView(APIView):
 
 
 class ResourceSheetsView(APIView):
-    """La partition continue sur d'autres feuilles : les ajouter à la suite."""
+    """Les fichiers d'un contenu : ajouter des feuilles, ou tout remplacer."""
 
     permission_classes = [IsLeader]
     parser_classes = [MultiPartParser]
@@ -124,6 +184,15 @@ class ResourceSheetsView(APIView):
         form.is_valid(raise_exception=True)
         resource = services.add_sheets(pk, request.user, form.validated_data["files"])
         return Response(ResourceSerializer(resource).data)
+
+    @extend_schema(request=serializers.ReplaceSerializer, responses=ResourceSerializer)
+    def put(self, request, pk):
+        get_object_or_404(Resource.objects.visible_to(request.user), pk=pk)
+        form = serializers.ReplaceSerializer(data=request.data)
+        form.is_valid(raise_exception=True)
+        data = form.validated_data
+        services.replace_files(pk, request.user, data["files"], data.get("similar_choice", ""))
+        return Response(ResourceSerializer(Resource.objects.get(pk=pk)).data)
 
 
 class ResourceStatusView(APIView):
@@ -158,8 +227,10 @@ class ReportListView(generics.ListAPIView):
     permission_classes = [IsAdministrator]
     serializer_class = serializers.ReportSerializer
     pagination_class = Pagination
-    queryset = Report.objects.filter(resolved_at__isnull=True).select_related(
-        "resource__version__work", "reporter"
+    queryset = (
+        Report.objects.filter(resolved_at__isnull=True)
+        .exclude(resource__status=Status.ARCHIVED)
+        .select_related("resource__version__work", "resource__voice", "reporter")
     )
 
 
@@ -184,11 +255,12 @@ class DuplicateListView(generics.ListAPIView):
     queryset = DuplicateCandidate.objects.none()
 
     def get_queryset(self):
-        queryset = DuplicateCandidate.objects.select_related("matched_work")
+        queryset = DuplicateCandidate.objects.select_related("matched_work", "decided_by")
+        queryset = queryset.prefetch_related("matched_work__versions")
         people = (
             "version__work",
             "voice__parent",
-            "contributor",
+            "contributor__photo",
             "community",
             "district",
             "ministry",
@@ -198,7 +270,7 @@ class DuplicateListView(generics.ListAPIView):
             queryset = queryset.prefetch_related(f"{side}__files__media")
         if self.request.query_params.get("decided") == "true":
             return queryset.exclude(decision=Decision.PENDING).order_by("-decided_at")
-        return queryset.filter(decision=Decision.PENDING)
+        return queryset.filter(decision=Decision.PENDING).exclude(resource__status=Status.ARCHIVED)
 
 
 class DuplicateDecideView(APIView):

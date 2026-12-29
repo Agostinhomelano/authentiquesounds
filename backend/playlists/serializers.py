@@ -6,6 +6,7 @@ from library.models import Work
 from .models import ListKind, SongList, SongListItem
 
 MAX_SONGS = 200
+MAX_FAVORITES = 1000
 
 
 class SongListSerializer(serializers.ModelSerializer):
@@ -28,6 +29,8 @@ class SongListSerializer(serializers.ModelSerializer):
 
     def to_representation(self, song_list):
         works = [str(item.work_id) for item in song_list.items.all()]
+        if song_list.kind == ListKind.FAVORITE:
+            works.reverse()  # le dernier aimé d'abord
         return {**super().to_representation(song_list), "works": works}
 
     def validate_works(self, ids):
@@ -43,6 +46,8 @@ class SongListSerializer(serializers.ModelSerializer):
 
         if self.instance and attrs.get("kind", self.instance.kind) != self.instance.kind:
             raise serializers.ValidationError({"kind": "Le type d'une liste ne change pas."})
+        if value("kind") == ListKind.FAVORITE:
+            raise serializers.ValidationError({"kind": "Les favoris se remplissent avec le cœur."})
         if value("kind", ListKind.PLAYLIST) == ListKind.PLAYLIST:
             if value("is_shared") or value("date"):
                 raise serializers.ValidationError("Une playlist est personnelle et sans date.")

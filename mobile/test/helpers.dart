@@ -7,6 +7,7 @@ import 'package:authentic_sounds/app.dart';
 import 'package:authentic_sounds/core/api.dart';
 import 'package:authentic_sounds/core/device.dart';
 import 'package:authentic_sounds/core/storage/database.dart';
+import 'package:authentic_sounds/features/auth/intro_pages.dart';
 import 'package:authentic_sounds/features/downloads/downloads.dart';
 import 'package:authentic_sounds/features/player/sound.dart';
 import 'package:authentic_sounds/features/library/covers.dart';
@@ -157,6 +158,16 @@ class FakeDevice extends Device {
     saved.add('$name $mime');
     return true;
   }
+
+  @override
+  Future<List<PickedFile>> pick(List<String> mimes, {bool many = false}) async {
+    picks.add('${mimes.join(' ')} $many');
+    return chosen;
+  }
+
+  /// Ce que la personne choisit dans ses fichiers.
+  List<PickedFile> chosen = const [];
+  final picks = <String>[];
 
   /// Fichiers copiés dans les Téléchargements.
   final saved = <String>[];
@@ -390,6 +401,7 @@ Future<void> startApp(
   FakeDevice? device,
   DownloadsController? downloads,
   Future<Uint8List?> Function()? picture,
+  Duration opening = Duration.zero,
 }) async {
   driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
   final database = AppDatabase(memory ?? NativeDatabase.memory());
@@ -401,6 +413,7 @@ Future<void> startApp(
     ProviderScope(
       retry: (_, _) => null,
       overrides: [
+        openingTimeProvider.overrideWithValue(opening),
         soundProvider.overrideWithValue(sound ?? FakeSound()),
         deviceProvider.overrideWithValue(device ?? FakeDevice()),
         if (picture != null) picturePickerProvider.overrideWithValue(picture),
@@ -413,6 +426,42 @@ Future<void> startApp(
     ),
   );
   await tester.pumpAndSettle();
+}
+
+/// Touche un bouton qui lit de vrais fichiers : il lui faut le vrai temps, pas
+/// celui des essais. Attend `next`, dix secondes au plus.
+Future<void> press(WidgetTester tester, String label, [Finder? next]) async {
+  await tester.ensureVisible(find.text(label));
+  await tester.pump(const Duration(milliseconds: 400));
+  await tester.runAsync(() async {
+    await tester.tap(find.text(label));
+    for (
+      var i = 0;
+      i < (next == null ? 10 : 500) && (next?.evaluate().isEmpty ?? true);
+      i++
+    ) {
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+  });
+  // Pas « settle » : un bouton peut tourner derrière une question.
+  await tester.pump(const Duration(seconds: 1));
+}
+
+/// Dossier effacé à la fin, même si Windows le libère un peu tard.
+Directory temporaryFolder() {
+  final folder = Directory.systemTemp.createTempSync();
+  addTearDown(() async {
+    for (var i = 0; folder.existsSync(); i++) {
+      try {
+        folder.deleteSync(recursive: true);
+      } on FileSystemException {
+        if (i == 50) rethrow;
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+      }
+    }
+  });
+  return folder;
 }
 
 /// Vraies polices : sans elles, les débordements mesurés seraient faux.

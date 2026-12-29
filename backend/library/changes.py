@@ -83,8 +83,9 @@ def _before_save(sender, instance, raw=False, **kwargs):
 
 
 def _after(sender, instance, raw=False, update_fields=None, **kwargs):
-    # Chaque connexion enregistre le membre : seul son nom paraît sur les fiches.
-    if sender is User and update_fields is not None and not {"nom", "prenom"} & set(update_fields):
+    # Chaque connexion enregistre le membre : seuls son nom et sa photo paraissent sur les fiches.
+    shown = {"nom", "prenom", "photo"}
+    if sender is User and update_fields is not None and not shown & set(update_fields):
         return
     if not raw:
         mark(WORKS_OF[sender](instance))

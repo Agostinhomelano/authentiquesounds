@@ -54,6 +54,14 @@ class Backend extends FakeServer {
     });
   }
 
+  void hearts() {
+    for (final work in works) {
+      final id = work['id'] as String;
+      routes['PUT favorites/$id/'] = (_) => _love(id, true);
+      routes['DELETE favorites/$id/'] = (_) => _love(id, false);
+    }
+  }
+
   final List<Map<String, dynamic>> works;
   final lists = <Map<String, dynamic>>[];
   final copies = <String, Map<String, dynamic>>{};
@@ -63,6 +71,30 @@ class Backend extends FakeServer {
 
   static Map<String, dynamic> body(http.Request request) =>
       jsonDecode(request.body) as Map<String, dynamic>;
+
+  /// Comme le serveur : créée au premier cœur, le dernier aimé d'abord.
+  (int, Object?) _love(String work, bool loved) {
+    var list = lists.where((l) => l['kind'] == 'FAVORITE').firstOrNull;
+    if (list == null) {
+      lists.add(
+        list = {
+          'id': 'f1',
+          'kind': 'FAVORITE',
+          'title': 'Favoris',
+          'date': null,
+          'is_shared': false,
+          'owner': 'Esther Kabongo',
+          'mine': true,
+          'works': <String>[],
+        },
+      );
+    }
+    list['works'] = [
+      if (loved) work,
+      ...(list['works'] as List).where((w) => w != work),
+    ];
+    return (200, list);
+  }
 
   void share(Map<String, dynamic> list) {
     lists.add(list);
@@ -158,8 +190,26 @@ void main() {
     await tap(tester, find.text('Grâce infinie'));
     await tap(tester, find.text('Chantez au Seigneur'));
     await capture(tester, 'liste-ajouter');
-    expect(server.lists.single['works'], ['w3', 'w1', 'w2']);
+    // Rien n'est enregistré avant « Valider », et quitter ne change rien.
+    expect(server.lists.single['works'], isEmpty);
     await tap(tester, find.byTooltip('Retour'));
+    expect(server.lists.single['works'], isEmpty);
+    await tap(tester, find.text('Ajouter des chants'));
+    expect(find.text('Valider'), findsOneWidget);
+    await tap(tester, find.text('Source de vie'));
+    await tap(tester, find.text('Grâce infinie'));
+    await tap(tester, find.text('Chantez au Seigneur'));
+    await tap(tester, find.text('Chantez au Seigneur'));
+    await tap(tester, find.text('Valider (2)'));
+    expect(server.lists.single['works'], ['w3', 'w1']);
+    await tap(tester, find.text('Ajouter des chants'));
+    await tap(tester, find.text('Chantez au Seigneur'));
+    server.offline = true;
+    await tap(tester, find.text('Valider (1)'));
+    expect(find.textContaining('Pas de connexion'), findsOneWidget);
+    server.offline = false;
+    await tap(tester, find.text('Valider (1)'));
+    expect(server.lists.single['works'], ['w3', 'w1', 'w2']);
     expect(find.text('3 chants'), findsOneWidget);
     await tap(tester, find.text('Ranger'));
     await capture(tester, 'liste-ranger');
@@ -239,14 +289,17 @@ void main() {
     expect(find.text('Événement · ${writeDay(day)}'), findsOneWidget);
     await capture(tester, 'chant-listes');
     await tap(tester, find.text('Concert'));
-    expect(made['works'], isEmpty);
+    expect(tester.widget<SongMark>(find.byType(SongMark)).present, isFalse);
+    expect(made['works'], ['w1']); // pas encore validé
     server.offline = true;
-    await tap(tester, find.text('Concert'));
+    await tap(tester, find.text('Valider'));
     expect(find.textContaining('Pas de connexion'), findsOneWidget);
-    expect(
-      tester.widget<SongMark>(find.byType(SongMark)).present,
-      isFalse,
-    ); // l'écran dit la vérité
+    expect(made['works'], ['w1']);
+    server.offline = false;
+    await tap(tester, find.text('Valider'));
+    expect(made['works'], isEmpty);
+    expect(find.text('Listes mises à jour.'), findsOneWidget);
+    expect(find.byType(SongMark), findsNothing);
   });
 
   testWidgets('activité partagée : lisible par tous, même hors ligne', (
@@ -301,6 +354,41 @@ void main() {
     await tap(tester, find.text('Créer'));
     expect(server.lists.single['is_shared'], true);
     expect(find.text('Événement · partagé avec tous'), findsOneWidget);
+  });
+
+  testWidgets('favoris : le cœur, la page, et un refus sans réseau', (
+    tester,
+  ) async {
+    server.hearts();
+    await start(tester);
+    await tap(tester, find.text('Source de vie'));
+    await tap(tester, find.byTooltip('Ajouter aux favoris'));
+    expect(find.byTooltip('Retirer des favoris'), findsOneWidget);
+    await capture(tester, 'favori-chant');
+    await tap(tester, find.byTooltip('Retour'));
+    await tap(tester, find.text('Grâce infinie'));
+    await tap(tester, find.byTooltip('Ajouter aux favoris'));
+    expect(server.lists.single['works'], ['w1', 'w3']);
+    server.offline = true;
+    await tap(tester, find.byTooltip('Retirer des favoris'));
+    // Rien n'est perdu : le cœur redevient plein.
+    expect(find.byTooltip('Retirer des favoris'), findsOneWidget);
+    server.offline = false;
+    await tap(tester, find.text('Ajouter à une liste'));
+    expect(find.text('Aucune liste pour le moment.'), findsOneWidget);
+    await tester.tapAt(const Offset(10, 10));
+    await tester.pumpAndSettle();
+    await tap(tester, find.byTooltip('Retour'));
+    await capture(tester, 'favoris-accueil');
+    await tap(tester, find.text('Favoris'));
+    expect(find.text('2 chants'), findsOneWidget);
+    expect(find.text('Ranger'), findsNothing);
+    await capture(tester, 'favoris');
+    await tap(tester, find.byTooltip('Retirer des favoris').first);
+    await tap(tester, find.byTooltip('Retirer des favoris'));
+    expect(find.textContaining('Touche le cœur'), findsOneWidget);
+    expect(server.lists.single['works'], isEmpty);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('sans compte : on propose la connexion', (tester) async {
@@ -529,6 +617,9 @@ void main() {
     expect(sent, isNull);
     picked = true;
     await tap(tester, find.text('Choisir une photo'));
+    expect(sent, isNull); // on voit la photo avant de valider
+    await capture(tester, 'image-choisie');
+    await tap(tester, find.text('Valider'));
     expect(sent!.headers['content-type'], startsWith('multipart/form-data'));
     expect(find.text('Image mise à jour.'), findsOneWidget);
   });

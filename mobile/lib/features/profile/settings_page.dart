@@ -92,18 +92,29 @@ class SettingsPage extends ConsumerWidget {
           ]),
           const SizedBox(height: 18),
         ],
-        if (member?.isAdministrator ?? false) ...[
-          _Links('Administration', [
+        if (member != null && member.canPublish) ...[
+          _Links(member.isAdministrator ? 'Administration' : 'Direction', [
             (
-              'church',
-              'Structures de l’Église',
-              () => openPage(context, '/structures'),
+              'users',
+              'Demandes des choristes',
+              () => openPage(context, '/requests'),
             ),
-            (
-              'text',
-              'Paroles corrigées',
-              () => openPage(context, '/lyrics-changes'),
-            ),
+            if (member.isAdministrator) ...[
+              ('user', 'Membres et rôles', () => openPage(context, '/members')),
+              (
+                'church',
+                'Structures de l’Église',
+                () => openPage(context, '/structures'),
+              ),
+              (
+                'text',
+                'Paroles corrigées',
+                () => openPage(context, '/lyrics-changes'),
+              ),
+              ('flag', 'Signalements', () => openPage(context, '/reports')),
+              ('merge', 'Doublons', () => openPage(context, '/duplicates')),
+              ('trash', 'Corbeille', () => openPage(context, '/trash')),
+            ],
           ]),
           const SizedBox(height: 18),
         ],

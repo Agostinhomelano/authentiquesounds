@@ -18,6 +18,8 @@ class SignupPage extends ConsumerStatefulWidget {
 
 class _SignupPageState extends ConsumerState<SignupPage>
     with FormSending, MemberFields {
+  bool _leader = false;
+
   void _send() {
     final missing = {
       for (final name in ['nom', 'prenom', 'email', 'phone'])
@@ -37,6 +39,7 @@ class _SignupPageState extends ConsumerState<SignupPage>
         'sex': sex,
         'community': community!.id,
         if (sex == 'M') 'ministry': ministry?.id,
+        if (_leader) 'leader_request': true,
       });
       if (mounted) context.push('/code', extra: sent);
     });
@@ -65,6 +68,31 @@ class _SignupPageState extends ConsumerState<SignupPage>
         Text('Mon Église', style: body(17, 700)),
         gap,
         ...churchFields(),
+        gap,
+        MergeSemantics(
+          child: Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('Demander à être dirigeant', style: body(15.5, 600)),
+                    Text(
+                      'Tu commences comme choriste. Un dirigeant répondra à ta '
+                      'demande.',
+                      style: body(13, 400, AppColors.textSoft),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 12),
+              Switch(
+                value: _leader,
+                onChanged: (value) => setState(() => _leader = value),
+              ),
+            ],
+          ),
+        ),
         const SizedBox(height: 22),
         Text('Connexion', style: body(17, 700)),
         gap,

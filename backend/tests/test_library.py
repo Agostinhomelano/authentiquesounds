@@ -1,9 +1,11 @@
+import time
 import uuid
 
 import pytest
 import samples
 from django.db import IntegrityError, transaction
 
+from accounts.models import Role
 from audit.models import AuditLog
 from contributions.models import Contribution, DuplicateCandidate, Report
 from library.models import Category, Resource, Status, VoicePart, Work
@@ -59,6 +61,7 @@ class TestPublish:
         assert resource["scope"] == "PART" and resource["files"][0]["duration_ms"] == 1000
         assert resource["contributor"] == {
             "name": "Esther Kabongo",
+            "photo": None,
             "ministry": None,
             "community": "Cité Verte",
             "district": "Mont Ngafula",
@@ -127,7 +130,7 @@ class TestPublish:
         # Le téléphone l'apprend, et la nouvelle feuille se lit.
         changed = api.get(f"{API}works/changes/?since={seq}").data["works"]
         assert [w["id"] for w in changed] == [song["work"]]
-        assert api.get(f"{API}resources/{score}/files/3/").status_code == 200
+        assert mine.get(f"{API}resources/{score}/files/3/").status_code == 200
         # Renvoyée après une coupure : pas de double.
         assert len(add(mine, samples.pdf(3)).data["files"]) == 3
         assert AuditLog.objects.filter(action="add_sheets").count() == 1
@@ -204,6 +207,16 @@ class TestDuplicates:
         assert r.status_code == 201 and r.data["resource"]["status"] == "PUBLISHED"
         assert DuplicateCandidate.objects.get().decision == "DISTINCT"
 
+    def test_a_title_already_set_aside_is_not_asked_again(self, send, song):
+        data = dict(title="Grace infini", distinct_from=[song["work"]], rights="true")
+        # Le fichier est celui d'un autre chant : la question reste utile.
+        r = send(samples.wav(), kind="AUDIO", **data)
+        assert r.status_code == 409 and r.data["matches"][0]["resource"]
+        r = send(samples.wav(level=5), kind="AUDIO", **data)
+        assert r.status_code == 201 and r.data["resource"]["status"] == "PUBLISHED"
+        assert DuplicateCandidate.objects.get().decision == "DISTINCT"
+        assert Contribution.objects.get(resource=r.data["resource"]["id"]).checks["rights"] is True
+
     def test_identical_elsewhere_is_stored_once(self, send, song):
         data = dict(kind="AUDIO", work=song["work"], voice="T")
         assert send(samples.wav(), **data).status_code == 409
@@ -257,6 +270,33 @@ class TestDuplicates:
         admin.post(f"{url}undo/")
         assert admin.post(f"{url}decide/", {"decision": "DISTINCT"}).status_code == 200
         assert api.get(f"{API}works/{doubt['work']}/").status_code == 200
+
+    def test_administrator_can_listen_before_deciding(self, doubt, admin, api, monkeypatch):
+        [row] = admin.get(f"{API}duplicates/").data["results"]
+        url = row["resource"]["files"][0]["url"]
+        assert row["work"] == doubt["work"] and row["matched_versions"][0]["label"]
+        assert api.get(url).status_code == 200  # le lecteur n'envoie pas la session
+        assert api.get(url[:-3]).status_code == 404
+        other = Resource.objects.exclude(pk=doubt["resource"]["id"]).get()
+        Resource.objects.filter(pk=other.pk).update(status=Status.HIDDEN)
+        key = url.split("?")[1]
+        assert api.get(f"{API}resources/{other.pk}/files/1/?{key}").status_code == 404
+        later = time.time() + 3660
+        monkeypatch.setattr("time.time", lambda: later)
+        assert api.get(url).status_code == 404
+
+    def test_next_contents_wait_with_the_song(self, doubt, send, song, admin, api):
+        """Sinon le chant paraîtrait par son deuxième contenu, sans décision."""
+        r = send(samples.wav(level=5), kind="AUDIO", work=doubt["work"])
+        assert r.status_code == 201 and r.data["resource"]["status"] == "TO_REVIEW"
+        assert api.get(f"{API}works/{doubt['work']}/").status_code == 404
+        rows = admin.get(f"{API}duplicates/").data["results"]
+        assert [str(row["matched_work"]) for row in rows] == [song["work"]] * 2
+        for row in rows:
+            r = admin.post(f"{API}duplicates/{row['id']}/decide/", {"decision": "DISTINCT"})
+            assert r.status_code == 200
+        r = send(samples.wav(level=6), kind="AUDIO", work=doubt["work"], voice="S")
+        assert r.data["resource"]["status"] == "PUBLISHED"
 
     def test_undo_expires_after_30_days(self, doubt, admin):
         from datetime import timedelta
@@ -431,6 +471,7 @@ class TestModeration:
             assert member.post(url, {"reason": "Son coupé"}).status_code == 201
         assert member.get(f"{API}reports/").status_code == 403
         [item] = admin.get(f"{API}reports/").data["results"]
+        assert (item["work"], item["kind"], item["voice_label"]) == (song["work"], "AUDIO", "Alto")
         assert admin.post(f"{API}reports/{item['id']}/resolve/").status_code == 200
         assert admin.get(f"{API}reports/").data["count"] == 0 and Report.objects.count() == 1
 
@@ -458,3 +499,22 @@ def test_django_admin_pages(client, make_user, song):
     for page in ("library/work", "library/resource", "library/category", "audit/auditlog"):
         assert client.get(f"/admin/{page}/", {"q": "Grâce"}, secure=True).status_code == 200
     assert client.get(f"/admin/library/work/{song['work']}/change/", secure=True).status_code == 200
+
+
+def test_scores_are_for_leaders(send, song, api, as_user, make_user, leader, admin):
+    """Visiteurs et choristes ont les audios et les paroles, jamais les partitions."""
+    score = send(samples.pdf(), kind="SCORE", work=song["work"]).data["resource"]["id"]
+    singer = as_user(make_user("choriste@exemple.cd"))
+    other = as_user(make_user("autre@exemple.cd", role=Role.DIRIGEANT))
+    for client in (api, singer, other, as_user(leader), admin):
+        allowed = client not in (api, singer)
+        page = f"{API}resources/{score}/files/1/"
+        audio = f"{API}resources/{song['resource']['id']}/files/1/"
+        assert client.get(page).status_code == (200 if allowed else 404)
+        if client is not api:
+            assert client.get(f"{page}download/").status_code == (200 if allowed else 404)
+        assert client.get(audio).status_code == 200
+    # Ancien dirigeant : même ses propres partitions se ferment.
+    type(leader).objects.filter(pk=leader.pk).update(role=Role.CHORISTE)
+    leader.refresh_from_db()
+    assert as_user(leader).get(f"{API}resources/{score}/files/1/").status_code == 404

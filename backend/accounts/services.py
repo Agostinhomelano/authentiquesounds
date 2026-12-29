@@ -4,18 +4,18 @@ import logging
 
 from django.db import IntegrityError, transaction
 from django.utils import timezone
-from rest_framework.exceptions import Throttled, ValidationError
+from rest_framework.exceptions import PermissionDenied, Throttled, ValidationError
 from rest_framework_simplejwt.token_blacklist.models import BlacklistedToken, OutstandingToken
 from rest_framework_simplejwt.tokens import RefreshToken
 
-from . import codes
+from . import codes, leaders
 from .codes import Purpose
-from .models import EmailCode, Role, RoleChange, User
+from .models import ADMINS, EmailCode, LeaderRequest, Level, Role, RoleChange, User
 
 logger = logging.getLogger("authentic_sounds.security")
 
 
-def register(email, password, **profile) -> EmailCode:
+def register(email, password, leader_request=False, **profile) -> EmailCode:
     """Crée un compte choriste non vérifié et envoie son code.
 
     Un compte jamais vérifié n'appartient encore à personne : une nouvelle inscription le
@@ -37,6 +37,9 @@ def register(email, password, **profile) -> EmailCode:
                 user.role = Role.CHORISTE
                 user.set_password(password)
                 user.save()
+                user.leader_requests.all().delete()
+                if leader_request:  # visible une fois l'e-mail confirmé
+                    LeaderRequest.objects.create(user=user)
             challenge, code = codes.issue(email, Purpose.VERIFY, None if known else user)
     except IntegrityError as error:  # deux inscriptions exactement en même temps
         raise Throttled(wait=60) from error
@@ -126,19 +129,39 @@ def ensure_not_last_admin(user):
 
 
 @transaction.atomic
-def change_role(user_id, new_role, reason, changed_by) -> User:
-    """Seul chemin pour changer un rôle : il écrit toujours le journal."""
+def change_role(user_id, new_role, reason, changed_by, level="") -> User:
+    """Seul chemin pour changer un rôle : il écrit toujours le journal.
+
+    Un dirigeant dirige sa communauté du moment, ou la bergerie ou le district de celle-ci.
+    """
     user = User.objects.select_for_update().get(pk=user_id)
-    if user.role == new_role:
+    if {user.role, new_role} & set(ADMINS) and not changed_by.is_main_administrator:
+        raise PermissionDenied(
+            "Seul l'administrateur principal peut nommer ou retirer un administrateur."
+        )
+    place = user.community if new_role == Role.DIRIGEANT else None
+    level = (level or Level.COMMUNITY) if new_role == Role.DIRIGEANT else ""
+    if level == Level.FLOCK and not (place and place.flock_id):
+        raise ValidationError({"level": "La communauté de ce membre n'a pas de bergerie."})
+    if (user.role, user.level, user.led_community) == (new_role, level, place):
         raise ValidationError({"role": "Ce membre a déjà ce rôle."})
     if new_role != Role.CHORISTE and not (user.is_active and user.email_verified_at):
         raise ValidationError({"role": "Ce compte doit être actif et son e-mail vérifié."})
     if user.role == Role.ADMIN:
         ensure_not_last_admin(user)
     RoleChange.objects.create(
-        user=user, old_role=user.role, new_role=new_role, reason=reason, changed_by=changed_by
+        user=user,
+        old_role=user.role,
+        new_role=new_role,
+        level=level,
+        reason=reason,
+        changed_by=changed_by,
     )
     logger.info("Rôle %s → %s pour %s par %s", user.role, new_role, user.pk, changed_by.pk)
-    user.role = new_role
-    user.save(update_fields=["role"])
+    user.role, user.level, user.led_community = new_role, level, place
+    user.save(update_fields=["role", "level", "led_community"])
+    if new_role != Role.CHORISTE:
+        # Nommé directement : sa demande n'attend plus.
+        for waiting in user.leader_requests.filter(status=LeaderRequest.Status.PENDING):
+            leaders.close(waiting, LeaderRequest.Status.ACCEPTED, changed_by)
     return user

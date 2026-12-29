@@ -7,8 +7,16 @@ import '../auth/login_page.dart';
 
 typedef LyricsAction = ({
   String label,
-  String done,
+
+  /// Dit une fois enregistré ; rien si la page suivante le montre.
+  String? done,
   Future<void> Function(String text, String translation) save,
+});
+
+/// Pour demander aussi la langue du texte et celle de la traduction.
+typedef Languages = ({
+  TextEditingController text,
+  TextEditingController translation,
 });
 
 /// Page pour corriger des paroles. `actions` : une façon d'enregistrer par
@@ -20,9 +28,11 @@ Future<void> editLyrics(
   required String translation,
   required List<LyricsAction> actions,
   String title = 'Corriger les paroles',
+  Languages? languages,
 }) => Navigator.of(context).push(
   MaterialPageRoute<void>(
-    builder: (_) => _LyricsEditor(title, song, text, translation, actions),
+    builder: (_) =>
+        _LyricsEditor(title, song, text, translation, actions, languages),
   ),
 );
 
@@ -33,6 +43,7 @@ class _LyricsEditor extends ConsumerStatefulWidget {
     this.text,
     this.translation,
     this.actions,
+    this.languages,
   );
 
   final String title;
@@ -40,6 +51,7 @@ class _LyricsEditor extends ConsumerStatefulWidget {
   final String text;
   final String translation;
   final List<LyricsAction> actions;
+  final Languages? languages;
 
   @override
   ConsumerState<_LyricsEditor> createState() => _LyricsEditorState();
@@ -76,7 +88,7 @@ class _LyricsEditorState extends ConsumerState<_LyricsEditor> with FormSending {
       final action = widget.actions[index];
       await action.save(text, translation);
       if (!mounted) return;
-      showMessage(context, action.done);
+      if (action.done case final done?) showMessage(context, done);
       Navigator.pop(context);
     });
   }
@@ -123,6 +135,15 @@ class _LyricsEditorState extends ConsumerState<_LyricsEditor> with FormSending {
           error: fieldError('text'),
         ),
         const SizedBox(height: 14),
+        if (widget.languages case final languages?) ...[
+          AppField(
+            'Langue (facultative)',
+            languages.text,
+            placeholder: 'Lingala',
+            capitalization: TextCapitalization.sentences,
+          ),
+          const SizedBox(height: 14),
+        ],
         AppField(
           'Traduction (facultative)',
           _translation,
@@ -130,6 +151,15 @@ class _LyricsEditorState extends ConsumerState<_LyricsEditor> with FormSending {
           capitalization: TextCapitalization.sentences,
           error: fieldError('translation'),
         ),
+        if (widget.languages case final languages?) ...[
+          const SizedBox(height: 14),
+          AppField(
+            'Langue de la traduction (facultative)',
+            languages.translation,
+            placeholder: 'Français',
+            capitalization: TextCapitalization.sentences,
+          ),
+        ],
         const SizedBox(height: 18),
         if (error != null && error!.fields.isEmpty) ...[
           ErrorPanel(error!.message),

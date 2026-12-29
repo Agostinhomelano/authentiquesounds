@@ -26,6 +26,20 @@ Ce fichier fait foi. Toute nouvelle décision s'ajoute ici avec sa date.
 | D18 | Le lecteur enchaîne les chants de la liste d'où l'écoute est partie | 29/12/2026 | Même voix si elle existe, sinon le chœur complet. Les chants sans audio sont sautés ; hors connexion, ceux qui ne sont pas téléchargés aussi |
 | D19 | Onglets : Accueil, Bibliothèque, Recherche, Playlists. Le profil, les téléchargements et les paramètres sont dans le menu à trois points | 29/12/2026 | Le mot de passe, la déconnexion et l'administration sont dans les paramètres |
 | D20 | Textes courts, adressés au membre : ni « serveur », ni détail technique | 29/12/2026 | Hors connexion, un seul message bref, sans bandeau |
+| D21 | Supprimer met à la corbeille ; il n'y a pas de suppression définitive | 29/12/2026 | Le dirigeant supprime ce qu'il a publié, l'administrateur tout. Seul l'administrateur restaure |
+| D22 | Ajouter se fait en deux temps : cocher, puis « Valider » | 29/12/2026 | Playlists, événements et image d'un chant. Quitter sans valider ne change rien |
+| D23 | Le logo et le nom sont en haut de l'accueil, le logo sur chaque onglet | 29/12/2026 | On reconnaît l'application dès l'ouverture |
+| D24 | Ajouter un chant en trois étapes : le chant, ses contenus, vérifier | 29/12/2026 | Un titre proche propose de compléter le chant connu. Le droit de partager est déclaré, et gardé avec l'envoi |
+| D25 | Un choriste, homme ou femme, peut demander à être dirigeant, à l'inscription ou dans son profil | 29/12/2026 | Un seul accord suffit : un dirigeant de sa communauté, de sa bergerie ou de son district, ou un administrateur. Personne ne répond à sa propre demande. Un dirigeant ne nomme toujours personne directement |
+| D26 | Un dirigeant dirige une communauté, une bergerie ou un district, fixé avec son rôle | 29/12/2026 | Une demande acceptée donne la communauté ; un administrateur change le niveau. Changer sa communauté dans son profil ne déplace pas ce qu'on dirige |
+| D27 | Le sous-administrateur a les droits de l'administrateur, sauf nommer ou retirer un administrateur | 29/12/2026 | Il n'entre pas dans `/admin/`. Aucune suppression définitive d'une personne n'existe dans l'application |
+| D28 | Photo de profil facultative, visible par les membres connectés seulement | 29/12/2026 | Elle paraît aussi à côté des chants partagés. Une photo remplacée ou retirée est effacée |
+| D29 | Un cœur sur chaque chant ; les favoris sont en tête des playlists | 29/12/2026 | Il faut un compte. Le dernier chant aimé vient en premier |
+| D30 | Une personne qui hésite sur un titre proche répond « Je ne suis pas sûr » : le chant attend, caché, la décision d'un administrateur | 29/12/2026 | Tous les contenus envoyés dans ce chant attendent avec lui. L'administrateur peut écouter ou lire avant de décider, et annuler pendant 30 jours |
+| D31 | Un membre connecté signale un problème en touchant une raison ; un administrateur classe ou retire le contenu | 29/12/2026 | Retirer met à la corbeille, donc rien n'est perdu |
+| D32 | On passe d'un onglet à l'autre en glissant le doigt | 29/12/2026 | Seulement entre les quatre onglets du bas |
+| D33 | Ouverture animée de moins de deux secondes ; lignes et images grisées pendant les chargements | 29/12/2026 | Sans mouvement si le téléphone demande de réduire les animations |
+| D34 | Les partitions sont réservées aux dirigeants et aux administrateurs | 29/12/2026 | Précise D5 et D17. Visiteurs et choristes gardent les audios et les paroles ; un choriste corrige toujours les paroles pour lui seul (D13). Django refuse les fichiers. L'image d'un chant tirée de sa partition (D12) est rendue illisible |
 
 ### Paroles
 

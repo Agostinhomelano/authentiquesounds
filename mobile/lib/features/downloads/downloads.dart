@@ -150,6 +150,10 @@ class DownloadsController extends Notifier<DownloadQueue> {
     final lifecycle = AppLifecycleListener(onResume: _retryNow);
     ref
       ..listen(sessionProvider.select((s) => s.member != null), (_, _) => _go())
+      ..listen(
+        sessionProvider.select((s) => s.member?.canPublish),
+        (_, _) => _dropWithdrawn(checked: false),
+      )
       ..listen(catalogueCheckedProvider, (_, _) => _dropWithdrawn())
       ..onDispose(() {
         lifecycle.dispose();
@@ -415,8 +419,11 @@ class DownloadsController extends Notifier<DownloadQueue> {
     }
   }
 
-  /// Un chant retiré par un administrateur quitte aussi ce téléphone.
-  Future<void> _dropWithdrawn() async {
+  /// Un chant retiré par un administrateur quitte aussi ce téléphone, comme les
+  /// partitions d'un membre qui n'est pas dirigeant. Sans
+  /// relire les chants (`checked` faux), un chant absent n'est pas forcément
+  /// retiré : seules les partitions partent.
+  Future<void> _dropWithdrawn({bool checked = true}) async {
     await _loaded;
     if (!ref.mounted || state.items.isEmpty) return;
     final works = {for (final item in state.items) item.work};
@@ -424,22 +431,32 @@ class DownloadsController extends Notifier<DownloadQueue> {
       _db.songs,
     )..where((row) => row.id.isIn(works))).get();
     if (!ref.mounted) return;
-    final published = {
-      for (final song in songs)
-        for (final version in WorkDetail.fromJson(
-          jsonDecode(song.sheet) as Map<String, dynamic>,
-        ).versions)
-          for (final resource in version.resources)
-            for (final file in resource.files)
-              (resource.id, file.page, file.sha256),
-    };
+    // Sans compte, rien ne s'efface : la personne va peut-être revenir.
+    final closed =
+        ref.read(sessionProvider).member != null &&
+        !ref.read(seesScoresProvider);
+    final published = <(String, int, String)>{};
+    final scores = <String>{};
+    for (final song in songs) {
+      final work = WorkDetail.fromJson(
+        jsonDecode(song.sheet) as Map<String, dynamic>,
+      );
+      for (final resource in work.versions.expand((v) => v.resources)) {
+        if (resource.kind == 'SCORE') scores.add(resource.id);
+        for (final file in resource.files) {
+          published.add((resource.id, file.page, file.sha256));
+        }
+      }
+    }
     final gone = [
       for (final item in state.items)
-        if (!published.contains((
-          item.resource,
-          item.row.page,
-          item.row.sha256,
-        )))
+        if (closed && scores.contains(item.resource) ||
+            checked &&
+                !published.contains((
+                  item.resource,
+                  item.row.page,
+                  item.row.sha256,
+                )))
           item,
     ];
     if (gone.isNotEmpty) await _remove(gone);

@@ -14,7 +14,7 @@ from rest_framework.views import APIView
 
 from common.permissions import IsAdministratorOrReadOnly
 from common.text import normalize
-from media.streaming import serve
+from media.streaming import key_opens, serve
 
 from . import serializers
 from .models import (
@@ -23,6 +23,7 @@ from .models import (
     Kind,
     Resource,
     ResourceFile,
+    Status,
     VoicePart,
     Work,
     WorkChange,
@@ -61,7 +62,7 @@ class VoiceViewSet(viewsets.ModelViewSet):
 def works():
     published = (
         Resource.objects.published()
-        .select_related("voice__parent", "contributor", "community", "district", "ministry")
+        .select_related("voice__parent", "contributor__photo", "community", "district", "ministry")
         .prefetch_related("files__media")
     )
     versions = WorkVersion.objects.prefetch_related(
@@ -204,11 +205,14 @@ class ResourceFileView(APIView):
     download = False
 
     def get(self, request, pk, page_no):
+        allowed = Resource.objects.visible_to(request.user)
+        if key_opens(request.query_params.get("key", ""), pk):
+            allowed = Resource.objects.exclude(status=Status.ARCHIVED)
         file = (
             ResourceFile.objects.select_related(
                 "media", "resource__version__work", "resource__voice"
             )
-            .filter(resource__in=Resource.objects.visible_to(request.user))
+            .filter(resource__in=allowed)
             .filter(resource=pk, page_no=page_no)
             .first()
         )

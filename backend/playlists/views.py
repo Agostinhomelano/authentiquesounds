@@ -10,8 +10,8 @@ from rest_framework.views import APIView
 
 from library.models import Work
 
-from .models import SongList, SongListItem
-from .serializers import MAX_SONGS, SongListSerializer
+from .models import ListKind, SongList, SongListItem
+from .serializers import MAX_FAVORITES, MAX_SONGS, SongListSerializer
 
 MAX_LISTS = 100
 
@@ -28,10 +28,12 @@ class SongListViewSet(viewsets.ModelViewSet):
         seen = Q(owner=self.request.user)
         if self.request.method in ("GET", "HEAD"):
             seen |= Q(is_shared=True, owner__is_active=True)
+        else:
+            seen &= ~Q(kind=ListKind.FAVORITE)
         return SongList.objects.filter(seen).select_related("owner").prefetch_related("items")
 
     def perform_create(self, serializer):
-        if self.request.user.song_lists.count() >= MAX_LISTS:
+        if self.request.user.song_lists.exclude(kind=ListKind.FAVORITE).count() >= MAX_LISTS:
             raise ValidationError(f"Tu as déjà {MAX_LISTS} listes.")
         serializer.save(owner=self.request.user)
 
@@ -42,6 +44,19 @@ class SongListWorkView(APIView):
 
     permission_classes = [IsAuthenticated]
 
+    @staticmethod
+    def _add(song_list, work):
+        get_object_or_404(Work.objects.published(), pk=work)
+        items = song_list.items
+        if items.filter(work=work).exists():
+            return
+        most = MAX_FAVORITES if song_list.kind == ListKind.FAVORITE else MAX_SONGS
+        if items.count() >= most:
+            raise ValidationError(f"Une liste a {most} chants au plus.")
+        last = items.aggregate(last=Max("position"))["last"]
+        position = 0 if last is None else last + 1
+        SongListItem.objects.create(song_list=song_list, work_id=work, position=position)
+
     def _answer(self, request, song_list):
         return Response(SongListSerializer(song_list, context={"request": request}).data)
 
@@ -49,17 +64,34 @@ class SongListWorkView(APIView):
     def put(self, request, pk, work):
         mine = SongList.objects.select_for_update().filter(owner=request.user)
         song_list = get_object_or_404(mine, pk=pk)
-        get_object_or_404(Work.objects.published(), pk=work)
-        items = song_list.items
-        if not items.filter(work=work).exists():
-            if items.count() >= MAX_SONGS:
-                raise ValidationError(f"Une liste a {MAX_SONGS} chants au plus.")
-            last = items.aggregate(last=Max("position"))["last"]
-            position = 0 if last is None else last + 1
-            SongListItem.objects.create(song_list=song_list, work_id=work, position=position)
+        self._add(song_list, work)
         return self._answer(request, song_list)
 
     def delete(self, request, pk, work):
         song_list = get_object_or_404(SongList, pk=pk, owner=request.user)
         song_list.items.filter(work=work).delete()
         return self._answer(request, song_list)
+
+
+@extend_schema(request=None, responses=SongListSerializer)
+class FavoriteView(SongListWorkView):
+    """Le cœur : aimer un chant, ou ne plus l'aimer. La liste se crée toute seule."""
+
+    @transaction.atomic
+    def put(self, request, work):
+        favorites = self._favorites(request)
+        self._add(favorites, work)
+        return self._answer(request, favorites)
+
+    @transaction.atomic
+    def delete(self, request, work):
+        favorites = self._favorites(request)
+        favorites.items.filter(work=work).delete()
+        return self._answer(request, favorites)
+
+    @staticmethod
+    def _favorites(request):
+        made, _ = SongList.objects.get_or_create(
+            owner=request.user, kind=ListKind.FAVORITE, defaults={"title": "Favoris"}
+        )
+        return SongList.objects.select_for_update().get(pk=made.pk)

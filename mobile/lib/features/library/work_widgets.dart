@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../app.dart';
 import '../../core/api.dart';
+import '../../core/loading.dart';
 import '../../core/theme.dart';
 import '../../core/widgets.dart';
 import '../downloads/download_widgets.dart';
@@ -135,10 +136,7 @@ class WorkResults extends ConsumerWidget {
     }
     final data = list.value;
     if (data == null) {
-      return const Padding(
-        padding: EdgeInsets.all(40),
-        child: Center(child: CircularProgressIndicator()),
-      );
+      return const LoadingRows();
     }
     final works = limit == null ? data.works : data.works.take(limit!);
     return Column(
@@ -199,7 +197,13 @@ class LoadMoreOnScroll extends ConsumerWidget {
 
 /// Champ de recherche. Attend une petite pause dans la frappe avant de chercher.
 class SearchField extends StatefulWidget {
-  const SearchField(this.onSearch, {super.key});
+  const SearchField(
+    this.onSearch, {
+    super.key,
+    this.hint = 'Titre, auteur, paroles…',
+  });
+
+  final String hint;
 
   final ValueChanged<String> onSearch;
 
@@ -255,7 +259,7 @@ class _SearchFieldState extends State<SearchField> {
               style: body(16.5),
               decoration: InputDecoration(
                 border: InputBorder.none,
-                hintText: 'Titre, auteur, paroles…',
+                hintText: widget.hint,
                 hintStyle: body(16.5, 400, AppColors.textSoft),
               ),
             ),

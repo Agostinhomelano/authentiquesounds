@@ -2,9 +2,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../app.dart';
+import '../../core/api.dart';
 import '../../core/theme.dart';
 import '../../core/widgets.dart';
 import '../auth/session.dart';
+import '../people/leader_requests.dart';
+import '../people/portrait.dart';
 
 class ProfilePage extends ConsumerWidget {
   const ProfilePage({super.key});
@@ -44,13 +47,40 @@ class ProfilePage extends ConsumerWidget {
     final community = member.community;
     return AppPage(
       wood: 260,
+      onRefresh: () async {
+        ref.invalidate(myRequestProvider);
+        try {
+          await ref.read(sessionProvider.notifier).refreshMember();
+        } on ApiException catch (error) {
+          if (context.mounted) showMessage(context, error.message);
+        }
+      },
       children: [
         BackHeader('Mon profil', onBack: () => goBack(context)),
         const SizedBox(height: 20),
-        Text(member.fullName, style: title(28)),
-        const SizedBox(height: 10),
-        Align(alignment: Alignment.centerLeft, child: Pill(member.role)),
-        const SizedBox(height: 28),
+        Row(
+          children: [
+            Portrait(member.fullName, member.photo, size: 92),
+            const SizedBox(width: 16),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(member.fullName, style: title(25)),
+                  const SizedBox(height: 8),
+                  Pill(member.roleAndPlace),
+                  LinkButton(
+                    member.photo == null
+                        ? 'Ajouter ma photo'
+                        : 'Changer ma photo',
+                    () => changePhoto(context),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 18),
         Panel(
           child: Column(
             children: [
@@ -79,6 +109,7 @@ class ProfilePage extends ConsumerWidget {
           icon: 'edit',
           onPressed: () => openPage(context, '/account'),
         ),
+        if (!member.canPublish) const MyRequestPanel(),
       ],
     );
   }

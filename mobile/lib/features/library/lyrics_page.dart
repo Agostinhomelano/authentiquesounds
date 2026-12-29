@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../app.dart';
+import '../../core/loading.dart';
 import '../../core/theme.dart';
 import '../../core/widgets.dart';
 import '../auth/session.dart';
@@ -103,7 +104,7 @@ class _LyricsPageState extends ConsumerState<LyricsPage> {
             onRetry: () => ref.invalidate(workProvider(widget.songId)),
           )
         else if (work == null)
-          const Center(child: CircularProgressIndicator())
+          const SoundLoader()
         else if (!ready)
           const InfoPanel('Ces paroles ne sont plus disponibles.')
         else ...[

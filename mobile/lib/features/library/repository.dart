@@ -8,6 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/api.dart';
 import '../../core/storage/database.dart';
 import '../../core/text.dart';
+import '../auth/session.dart';
 import 'models.dart';
 
 typedef WorkPage = ({List<Work> works, int total});
@@ -24,10 +25,34 @@ typedef WorkQuery = ({
 /// Seul endroit qui sait d'où viennent les chants : toujours de la mémoire du
 /// téléphone, que `update` complète avec ce qui a changé sur le serveur.
 class LibraryRepository {
-  const LibraryRepository(this._api, this._db);
+  const LibraryRepository(this._api, this._db, {this.scores = true});
 
   final ApiClient _api;
   final AppDatabase _db;
+
+  /// Faux : les fiches sont rendues sans leurs partitions.
+  final bool scores;
+
+  Map<String, dynamic> _sheet(SongRow row) {
+    final json = jsonDecode(row.sheet) as Map<String, dynamic>;
+    if (scores) return json;
+    final versions = [
+      for (final version in (json['versions'] as List).cast<Map>())
+        {
+          ...version.cast<String, dynamic>(),
+          'resources': [
+            for (final resource in version['resources'] as List)
+              if ((resource as Map)['kind'] != 'SCORE') resource,
+          ],
+        },
+    ];
+    final filled = versions.where((v) => (v['resources'] as List).isNotEmpty);
+    return {
+      ...json,
+      'score': <String>[],
+      'versions': [...(filled.isEmpty ? versions.take(1) : filled)],
+    };
+  }
 
   static Expression<bool> _has(Expression<String> column, String part) =>
       FunctionCallExpression<int>('instr', [
@@ -43,7 +68,9 @@ class LibraryRepository {
   }) async {
     final songs = _db.songs;
     final search = normalize(query.search);
-    final (:kind, :voice, :category, search: _, recent: _) = query;
+    final (kind: asked, :voice, :category, search: _, recent: _) = query;
+    // Une voix qui n'a qu'une partition ne se trouve que si on peut la lire.
+    final kind = asked ?? (scores || voice == null ? null : 'AUDIO');
     final label = category == null
         ? null
         : await (_db.select(_db.categories)
@@ -84,10 +111,7 @@ class LibraryRepository {
       ..addColumns([total])
       ..where(filter);
     return (
-      works: [
-        for (final row in rows)
-          Work.fromJson(jsonDecode(row.sheet) as Map<String, dynamic>),
-      ],
+      works: [for (final row in rows) Work.fromJson(_sheet(row))],
       total: (await counted.getSingle()).read(total)!,
     );
   }
@@ -96,9 +120,7 @@ class LibraryRepository {
     final row = await (_db.select(
       _db.songs,
     )..where((row) => row.id.equals(id))).getSingleOrNull();
-    return row == null
-        ? null
-        : WorkDetail.fromJson(jsonDecode(row.sheet) as Map<String, dynamic>);
+    return row == null ? null : WorkDetail.fromJson(_sheet(row));
   }
 
   /// Les chants demandés qui existent encore, dans le même ordre.
@@ -106,10 +128,7 @@ class LibraryRepository {
     final rows = await (_db.select(
       _db.songs,
     )..where((row) => row.id.isIn(ids))).get();
-    final found = {
-      for (final row in rows)
-        row.id: Work.fromJson(jsonDecode(row.sheet) as Map<String, dynamic>),
-    };
+    final found = {for (final row in rows) row.id: Work.fromJson(_sheet(row))};
     return [for (final id in ids) ?found[id]];
   }
 
@@ -220,8 +239,11 @@ class LibraryRepository {
 }
 
 final libraryProvider = Provider(
-  (ref) =>
-      LibraryRepository(ref.watch(apiProvider), ref.watch(databaseProvider)),
+  (ref) => LibraryRepository(
+    ref.watch(apiProvider),
+    ref.watch(databaseProvider),
+    scores: ref.watch(seesScoresProvider),
+  ),
 );
 
 /// Met la mémoire à jour à l'ouverture et à chaque retour dans l'application.

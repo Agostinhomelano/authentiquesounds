@@ -1,5 +1,6 @@
 package cd.enaa.authentic_sounds
 
+import android.app.Activity
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
@@ -9,6 +10,7 @@ import android.graphics.pdf.PdfRenderer
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
+import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.os.Handler
@@ -16,17 +18,22 @@ import android.os.Looper
 import android.os.ParcelFileDescriptor
 import android.os.StatFs
 import android.provider.MediaStore
+import android.provider.OpenableColumns
 import androidx.core.content.FileProvider
 import androidx.core.content.pm.PackageInfoCompat
 import io.flutter.embedding.engine.plugins.FlutterPlugin
+import io.flutter.embedding.engine.plugins.activity.ActivityAware
+import io.flutter.embedding.engine.plugins.activity.ActivityPluginBinding
 import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodChannel
+import io.flutter.plugin.common.PluginRegistry
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.concurrent.Executors
 
-/** Dit à l'application si le téléphone est en Wi-Fi, l'espace qui lui reste, dessine les PDF et installe les mises à jour. */
-class DevicePlugin : FlutterPlugin, EventChannel.StreamHandler {
+/** Dit à l'application si le téléphone est en Wi-Fi, l'espace qui lui reste, dessine les PDF, choisit des fichiers et installe les mises à jour. */
+class DevicePlugin :
+    FlutterPlugin, ActivityAware, PluginRegistry.ActivityResultListener, EventChannel.StreamHandler {
     private lateinit var context: Context
     private lateinit var space: MethodChannel
     private lateinit var pdf: MethodChannel
@@ -35,6 +42,9 @@ class DevicePlugin : FlutterPlugin, EventChannel.StreamHandler {
     private val painter = Executors.newSingleThreadExecutor()
     private var callback: ConnectivityManager.NetworkCallback? = null
     private val main = Handler(Looper.getMainLooper())
+    private var screen: ActivityPluginBinding? = null
+    private var picking: MethodChannel.Result? = null
+    private var picks = 0
 
     private val connectivity
         get() = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
@@ -84,6 +94,7 @@ class DevicePlugin : FlutterPlugin, EventChannel.StreamHandler {
                         install(call.argument("path")!!)
                         result.success(null)
                     }
+                    "pick" -> pick(call.argument("mimes")!!, call.argument("many")!!, result)
                     else -> result.notImplemented()
                 }
             } catch (error: Exception) {
@@ -100,6 +111,81 @@ class DevicePlugin : FlutterPlugin, EventChannel.StreamHandler {
         app.setMethodCallHandler(null)
         network.setStreamHandler(null)
         onCancel(null)
+    }
+
+    override fun onAttachedToActivity(binding: ActivityPluginBinding) {
+        screen = binding
+        binding.addActivityResultListener(this)
+    }
+
+    override fun onDetachedFromActivity() {
+        screen?.removeActivityResultListener(this)
+        screen = null
+    }
+
+    override fun onReattachedToActivityForConfigChanges(binding: ActivityPluginBinding) =
+        onAttachedToActivity(binding)
+
+    override fun onDetachedFromActivityForConfigChanges() = onDetachedFromActivity()
+
+    /** Ouvre le choix de fichiers d'Android : aucun droit sur les autres fichiers n'est demandé. */
+    private fun pick(mimes: List<String>, many: Boolean, result: MethodChannel.Result) {
+        val activity = screen?.activity ?: error("Aucun écran ouvert")
+        picking?.success(emptyList<Any>()) // un choix abandonné
+        picking = null
+        activity.startActivityForResult(
+            Intent(Intent.ACTION_OPEN_DOCUMENT)
+                .addCategory(Intent.CATEGORY_OPENABLE)
+                .setType("*/*")
+                .putExtra(Intent.EXTRA_MIME_TYPES, mimes.toTypedArray())
+                .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, many),
+            PICK,
+        )
+        picking = result
+    }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?): Boolean {
+        if (requestCode != PICK) return false
+        val result = picking ?: return true
+        picking = null
+        val several = data?.clipData
+        val chosen = when {
+            resultCode != Activity.RESULT_OK -> emptyList()
+            several != null -> List(several.itemCount) { several.getItemAt(it).uri }
+            else -> listOfNotNull(data?.data)
+        }
+        // Un fichier dans le nuage peut mettre du temps à arriver.
+        painter.execute {
+            val answer = runCatching { copyAll(chosen) }
+            main.post {
+                answer.fold({ result.success(it) }, { result.error("pick", it.message, null) })
+            }
+        }
+        return true
+    }
+
+    /** Copie les fichiers choisis. Ceux de la dernière ouverture de l'application sont effacés. */
+    private fun copyAll(chosen: List<Uri>): List<Map<String, Any>> {
+        if (chosen.isEmpty()) return emptyList()
+        val all = File(context.cacheDir, "picked")
+        if (picks++ == 0) all.deleteRecursively()
+        val folder = File(all, "$picks")
+        folder.mkdirs()
+        return chosen.mapIndexed { index, address ->
+            val copy = File(folder, "$index")
+            context.contentResolver.openInputStream(address)!!.use { from ->
+                copy.outputStream().use { from.copyTo(it) }
+            }
+            mapOf("path" to copy.path, "name" to nameOf(address), "size" to copy.length())
+        }
+    }
+
+    private fun nameOf(address: Uri): String {
+        val columns = arrayOf(OpenableColumns.DISPLAY_NAME)
+        val name = context.contentResolver.query(address, columns, null, null, null)?.use {
+            if (it.moveToFirst()) it.getString(0) else null
+        }
+        return name ?: "fichier"
     }
 
     private fun version(): Map<String, Any?> {
@@ -213,5 +299,9 @@ class DevicePlugin : FlutterPlugin, EventChannel.StreamHandler {
         caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
             caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "wifi"
         else -> "mobile"
+    }
+
+    private companion object {
+        const val PICK = 4207
     }
 }

@@ -2,10 +2,24 @@
 
 import re
 
+from django.core import signing
 from django.core.files.storage import default_storage
 from django.http import FileResponse, HttpResponse, StreamingHttpResponse
 
 CHUNK = 64 * 1024
+KEY_LIFE = 60 * 60
+
+
+def listening_key(resource_id):
+    """Le lecteur du téléphone n'envoie pas la session : cette clé ouvre un seul contenu, 1 h."""
+    return signing.dumps(str(resource_id), salt="listening")
+
+
+def key_opens(key, resource_id):
+    try:
+        return signing.loads(key, salt="listening", max_age=KEY_LIFE) == str(resource_id)
+    except signing.BadSignature:
+        return False
 
 
 def _read(file, remaining):

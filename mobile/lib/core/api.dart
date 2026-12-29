@@ -1,10 +1,13 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io' show FileSystemException;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
+
+import 'device.dart';
 
 /// Adresse du serveur. Se change au lancement avec --dart-define=API_URL=https://…
 /// Dans Chrome, elle reste vide : web_dev_config.yaml relaie /api vers Django.
@@ -87,7 +90,34 @@ class ApiException implements Exception {
   String toString() => message;
 }
 
-typedef _Upload = ({List<int> bytes, String name});
+typedef _Upload = ({
+  Future<List<http.MultipartFile>> Function() files,
+  Map<String, String> fields,
+  int size,
+  void Function(double part)? onSent,
+  Map<String, String> headers,
+});
+
+/// Dit où en est l'envoi, de 0 à 1.
+class _FormRequest extends http.MultipartRequest {
+  _FormRequest(super.method, super.url, this.onSent);
+
+  final void Function(double part)? onSent;
+
+  @override
+  http.ByteStream finalize() {
+    final body = super.finalize();
+    final (say, total) = (onSent, contentLength);
+    if (say == null || total == 0) return body;
+    var sent = 0;
+    return http.ByteStream(
+      body.map((bytes) {
+        say((sent += bytes.length) / total);
+        return bytes;
+      }),
+    );
+  }
+}
 
 /// Petites valeurs privées, dans le stockage chiffré du téléphone.
 class SecretStore {
@@ -162,8 +192,57 @@ class ApiClient {
   Future<dynamic> delete(String path) => _send('DELETE', path);
 
   /// Envoie un fichier, dans le champ « file ».
-  Future<dynamic> upload(String path, List<int> bytes, String name) =>
-      _send('PUT', path, file: (bytes: bytes, name: name));
+  Future<dynamic> upload(String path, List<int> bytes, String name) => _send(
+    'PUT',
+    path,
+    file: (
+      files: () async => [
+        http.MultipartFile.fromBytes('file', bytes, filename: name),
+      ],
+      fields: const {},
+      size: bytes.length,
+      onSent: null,
+      headers: const {},
+    ),
+  );
+
+  /// Envoie des fichiers du téléphone, dans le champ « files », sans les
+  /// charger en mémoire. `headers` accompagne chaque nouvel essai.
+  Future<dynamic> uploadFiles(
+    String path,
+    List<PickedFile> files, {
+    Map<String, String> fields = const {},
+    void Function(double part)? onSent,
+    String method = 'PUT',
+    Map<String, String> headers = const {},
+  }) => _send(
+    method,
+    path,
+    file: (
+      files: () async {
+        try {
+          return await Future.wait([
+            for (final file in files)
+              http.MultipartFile.fromPath(
+                'files',
+                file.path,
+                filename: file.name,
+              ),
+          ]);
+        } on FileSystemException {
+          // Android a pu vider le dossier temporaire.
+          throw const ApiException(
+            'Ce fichier n’est plus disponible. Choisis-le à nouveau.',
+            status: 400,
+          );
+        }
+      },
+      fields: fields,
+      size: files.fold(0, (sum, file) => sum + file.size),
+      onSent: onSent,
+      headers: headers,
+    ),
+  );
 
   /// Ouvre un fichier du serveur sans le charger en mémoire. `url` vient d'une
   /// fiche. Le contenu arrive au fil de l'eau, ou s'interrompt par une
@@ -245,10 +324,10 @@ class ApiClient {
   }) async {
     final http.BaseRequest request;
     if (file != null) {
-      request = http.MultipartRequest(method, uri)
-        ..files.add(
-          http.MultipartFile.fromBytes('file', file.bytes, filename: file.name),
-        );
+      request = _FormRequest(method, uri, file.onSent)
+        ..headers.addAll(file.headers)
+        ..fields.addAll(file.fields)
+        ..files.addAll(await file.files());
     } else {
       request = http.Request(method, uri);
       if (json != null) {
@@ -258,8 +337,10 @@ class ApiClient {
     }
     request.headers.addAll(headers);
     if (token != null) request.headers['Authorization'] = 'Bearer $token';
+    // Un gros fichier part lentement sur un réseau faible : 15 Ko par seconde.
+    final wait = _timeout + Duration(seconds: (file?.size ?? 0) ~/ 15000);
     try {
-      return await _http.send(request).timeout(_timeout);
+      return await _http.send(request).timeout(wait);
     } on http.ClientException {
       throw ApiException.offline;
     } on TimeoutException {

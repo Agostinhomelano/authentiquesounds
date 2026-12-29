@@ -55,7 +55,7 @@ void main() {
   ) async {
     final store = MemoryStore();
     await startApp(tester, server(), store);
-    expect(find.text('Écoute ta voix, suis ta partition.'), findsOneWidget);
+    expect(find.text('Écoute ta voix, suis les paroles.'), findsOneWidget);
     await tapText(tester, 'Visiter sans compte');
     expect(find.text('Bienvenue'), findsOneWidget);
     expect(find.text('Grâce infinie'), findsOneWidget);
@@ -190,6 +190,9 @@ void main() {
     await choose(tester, 'District', 'Mont Ngafula');
     expect(find.text('Bergerie (facultatif)'), findsOneWidget);
     await choose(tester, 'Communauté', 'Cité Verte');
+    await tester.ensureVisible(find.byType(Switch));
+    await tester.tap(find.byType(Switch));
+    await capture(tester, 'inscription-demande');
     await tapText(tester, 'Recevoir mon code');
     expect(
       find.text('Les deux mots de passe sont différents.'),
@@ -210,6 +213,7 @@ void main() {
     expect(json.containsKey('ministry'), isFalse);
     expect(json.containsKey('role'), isFalse);
     expect(json.containsKey('confirm'), isFalse);
+    expect(json['leader_request'], isTrue);
 
     // Le code complet part tout seul.
     await tester.enterText(find.byType(TextField), '000000');
@@ -329,7 +333,12 @@ void main() {
     await tester.scrollUntilVisible(
       find.text('Chant 69'),
       400,
-      scrollable: find.byType(Scrollable).hitTestable().first,
+      scrollable: find
+          .byWidgetPredicate(
+            (w) => w is Scrollable && w.axisDirection == AxisDirection.down,
+          )
+          .hitTestable()
+          .first,
     );
     expect(find.text('Chant 69'), findsOneWidget);
   });

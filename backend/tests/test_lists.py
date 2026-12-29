@@ -89,3 +89,28 @@ def test_incoherent_lists(as_user, leader, change):
 def test_same_song_once(as_user, leader, songs):
     r = as_user(leader).post(URL, {"title": "L", "works": [songs[0]] * 2}, format="json")
     assert r.status_code == 400
+
+
+HEART = "/api/v1/favorites/"
+
+
+def test_favorites_show_the_last_loved_song_first(as_user, make_user, songs, api):
+    esther = as_user(make_user("esther@exemple.cd"))
+    for song in (songs[0], songs[1], songs[0]):
+        assert esther.put(f"{HEART}{song}/").status_code == 200
+    [row] = esther.get(URL).data
+    assert (row["kind"], row["title"]) == ("FAVORITE", "Favoris")
+    assert row["works"] == [songs[1], songs[0]]
+    assert esther.delete(f"{HEART}{songs[1]}/").data["works"] == [songs[0]]
+    assert as_user(make_user("autre@exemple.cd")).get(URL).data == []
+    assert api.put(f"{HEART}{songs[0]}/").status_code == 401
+
+
+def test_favorites_are_not_an_ordinary_list(as_user, make_user, songs):
+    esther = as_user(make_user("esther@exemple.cd"))
+    assert esther.put(f"{HEART}{uuid.uuid4()}/").status_code == 404
+    esther.put(f"{HEART}{songs[0]}/")
+    one = f"{URL}{SongList.objects.get().pk}/"
+    assert esther.patch(one, {"title": "Autre"}).status_code == 404
+    assert esther.delete(one).status_code == 404
+    assert esther.post(URL, {"title": "Favoris", "kind": "FAVORITE"}).status_code == 400

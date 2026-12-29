@@ -214,7 +214,7 @@ class PlayerController extends Notifier<Playback?> {
   Future<void> open(WorkDetail work, Version version, Resource audio) async {
     final now = state;
     _queue = _offered.contains(work.id) ? _offered : [work.id];
-    if (now != null && now.audio.id == audio.id && !now.failed) {
+    if (now != null && now.audio.sameAs(audio) && !now.failed) {
       state = now.copy();
       if (!now.playing && !now.loading) await toggle();
       return;

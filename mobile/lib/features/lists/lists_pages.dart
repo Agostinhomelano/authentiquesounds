@@ -3,8 +3,10 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../app.dart';
+import '../../core/loading.dart';
 import '../../core/theme.dart';
 import '../../core/widgets.dart';
+import '../auth/login_page.dart';
 import '../auth/session.dart';
 import '../library/covers.dart';
 import '../library/home_page.dart';
@@ -14,6 +16,7 @@ import '../library/work_widgets.dart';
 import '../player/mini_player.dart';
 import '../player/player.dart';
 import '../profile/more_menu.dart';
+import 'heart.dart';
 import 'list_sheets.dart';
 import 'lists.dart';
 
@@ -119,15 +122,17 @@ class _ListsViewState extends ConsumerState<ListsView> {
             onRetry: () => ref.invalidate(listsProvider),
           )
         else
-          const Padding(
-            padding: EdgeInsets.all(40),
-            child: Center(child: CircularProgressIndicator()),
-          ),
+          const LoadingRows(),
       ];
     }
-    final lists = all.value!.where((list) => list.isActivity == widget.events);
+    final lists = all.value!.where(
+      (list) => list.isActivity == widget.events && !list.isFavorites,
+    );
+    final favorites = widget.events ? null : _FavoritesLine(_favorites(all));
     if (lists.isEmpty) {
       return [
+        ?favorites,
+        if (favorites != null) const SizedBox(height: 8),
         Text(
           widget.events
               ? 'Aucun événement. Prépare ici les chants d’un concert ou d’une répétition.'
@@ -137,11 +142,61 @@ class _ListsViewState extends ConsumerState<ListsView> {
       ];
     }
     return [
+      ?favorites,
       for (final list
           in widget.events ? byDate(lists, DateTime.now()) : lists.toList())
         _ListLine(list, key: ValueKey(list.id)),
     ];
   }
+}
+
+SongList? _favorites(AsyncValue<List<SongList>> all) =>
+    all.value?.where((list) => list.isFavorites).firstOrNull;
+
+void _openFavorites(BuildContext context) =>
+    openPage(context, '/lists/${SongList.favorites}');
+
+/// Toujours là, même vide : on sait où les favoris se rangent.
+class _FavoritesLine extends StatelessWidget {
+  const _FavoritesLine(this.list);
+
+  final SongList? list;
+
+  @override
+  Widget build(BuildContext context) => InkWell(
+    borderRadius: BorderRadius.circular(13),
+    onTap: () => _openFavorites(context),
+    child: Padding(
+      padding: const EdgeInsets.symmetric(vertical: 7),
+      child: Row(
+        children: [
+          Container(
+            width: 60,
+            height: 60,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              color: AppColors.surfaceHigh,
+              borderRadius: BorderRadius.circular(13),
+            ),
+            child: const AppIcon('heartf', color: AppColors.amber),
+          ),
+          const SizedBox(width: 13),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('Favoris', style: body(15.5, 600)),
+                Text(
+                  countSongs(list?.works.length ?? 0),
+                  style: body(13, 400, AppColors.textSoft),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    ),
+  );
 }
 
 /// Crée une liste, puis l'ouvre pour y ajouter des chants.
@@ -164,7 +219,7 @@ class HomeLists extends ConsumerWidget {
     final now = DateTime.now();
     final today = DateTime(now.year, now.month, now.day);
     final lists = [
-      ...all.where((list) => !list.isActivity),
+      ...all.where((list) => !list.isActivity && !list.isFavorites),
       ...byDate(
         all.where(
           (list) => list.isActivity && !(list.date?.isBefore(today) ?? false),
@@ -190,6 +245,19 @@ class HomeLists extends ConsumerWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               spacing: 13,
               children: [
+                _Card(
+                  'Favoris',
+                  countSongs(
+                    all
+                            .where((list) => list.isFavorites)
+                            .firstOrNull
+                            ?.works
+                            .length ??
+                        0,
+                  ),
+                  const AppIcon('heartf', size: 34, color: AppColors.amber),
+                  () => _openFavorites(context),
+                ),
                 for (final list in lists.take(10)) _ListCard(list),
                 _Card(
                   'Nouvelle playlist',
@@ -368,7 +436,10 @@ class _ListPageState extends ConsumerState<ListPage> {
   @override
   Widget build(BuildContext context) {
     final all = ref.watch(listsProvider);
-    final list = all.value?.where((list) => list.id == widget.id).firstOrNull;
+    final favorites = widget.id == SongList.favorites;
+    final list = favorites
+        ? _favorites(all)
+        : all.value?.where((list) => list.id == widget.id).firstOrNull;
     return AppPage(
       bottom: ref.watch(playerProvider) == null ? null : const MiniPlayer(),
       onRefresh: () => refreshLists(context, ref),
@@ -377,8 +448,8 @@ class _ListPageState extends ConsumerState<ListPage> {
           children: [
             Expanded(
               child: BackHeader(
-                list?.title ?? 'Liste',
-                subtitle: list == null
+                list?.title ?? (favorites ? 'Favoris' : 'Liste'),
+                subtitle: list == null || favorites
                     ? null
                     : [
                         list.isActivity ? 'Événement' : 'Playlist',
@@ -391,7 +462,7 @@ class _ListPageState extends ConsumerState<ListPage> {
                 onBack: () => goBack(context, '/lists'),
               ),
             ),
-            if (list != null && list.mine)
+            if (list != null && list.mine && !favorites)
               RoundButton(
                 'dots',
                 'Options pour ${list.title}',
@@ -408,12 +479,19 @@ class _ListPageState extends ConsumerState<ListPage> {
             onRetry: () => ref.invalidate(listsProvider),
           )
         else if (all.isLoading)
-          const Center(child: CircularProgressIndicator())
+          const LoadingRows()
+        else if (favorites)
+          _noFavorite
         else
           const InfoPanel('Cette liste n’est plus disponible.'),
       ],
     );
   }
+
+  static final _noFavorite = Text(
+    'Touche le cœur d’un chant pour le retrouver ici.',
+    style: body(15, 400, AppColors.textSoft),
+  );
 
   List<Widget> _content(SongList list) {
     final read = ref.watch(listSongsProvider(list.works.join(',')));
@@ -423,7 +501,7 @@ class _ListPageState extends ConsumerState<ListPage> {
     final songs = [for (final id in list.works) ?byId[id]];
     if (read.hasValue) _songs = read.value;
     return [
-      if (list.mine) ...[
+      if (list.mine && !list.isFavorites) ...[
         AppButton(
           'Ajouter des chants',
           icon: 'plus',
@@ -440,14 +518,16 @@ class _ListPageState extends ConsumerState<ListPage> {
               style: body(14, 600, AppColors.textSoft),
             ),
           ),
-          if (list.mine && songs.isNotEmpty)
+          if (list.mine && !list.isFavorites && songs.isNotEmpty)
             LinkButton(
               _editing ? 'Terminé' : 'Ranger',
               () => setState(() => _editing = !_editing),
             ),
         ],
       ),
-      if (songs.isEmpty)
+      if (songs.isEmpty && list.isFavorites)
+        _noFavorite
+      else if (songs.isEmpty)
         Text(
           list.mine
               ? 'Ajoute tes premiers chants.'
@@ -479,7 +559,12 @@ class _ListPageState extends ConsumerState<ListPage> {
         ),
       ] else
         for (final song in songs)
-          WorkRow(song, among: songs, key: ValueKey(song.id)),
+          WorkRow(
+            song,
+            among: songs,
+            trailing: list.isFavorites ? HeartButton(song.id) : null,
+            key: ValueKey(song.id),
+          ),
     ];
   }
 }
@@ -543,8 +628,40 @@ class AddSongsPage extends ConsumerStatefulWidget {
   ConsumerState<AddSongsPage> createState() => _AddSongsPageState();
 }
 
-class _AddSongsPageState extends ConsumerState<AddSongsPage> {
+class _AddSongsPageState extends ConsumerState<AddSongsPage> with FormSending {
+  static const _most = 200;
+
   String _search = '';
+
+  /// Chants cochés, dans l'ordre, et décochés. Rien n'est envoyé avant
+  /// « Valider ».
+  final _added = <String>[];
+  final _removed = <String>{};
+
+  void _toggle(SongList list, String work) => setState(() {
+    if (list.works.contains(work)) {
+      if (!_removed.remove(work)) _removed.add(work);
+    } else if (!_added.remove(work)) {
+      _added.add(work);
+    }
+  });
+
+  void _save(SongList list) {
+    final works = [
+      for (final id in list.works)
+        if (!_removed.contains(id)) id,
+      for (final id in _added)
+        if (!list.works.contains(id)) id,
+    ];
+    if (works.length > _most) {
+      showMessage(context, 'Une liste contient $_most chants au maximum.');
+      return;
+    }
+    submit(() async {
+      await ref.read(listsProvider.notifier).reorder(list, works);
+      if (mounted) goBack(context, '/lists/${widget.id}');
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -560,9 +677,27 @@ class _AddSongsPageState extends ConsumerState<AddSongsPage> {
       category: null,
       recent: false,
     );
+    final count = _added.length + _removed.length;
     return LoadMoreOnScroll(
       query,
       child: AppPage(
+        bottom: list == null
+            ? null
+            : Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (error != null) ...[
+                    ErrorPanel(error!.message),
+                    const SizedBox(height: 10),
+                  ],
+                  AppButton(
+                    count == 0 ? 'Valider' : 'Valider ($count)',
+                    busy: busy,
+                    onPressed: count == 0 ? null : () => _save(list),
+                  ),
+                ],
+              ),
         children: [
           BackHeader(
             'Ajouter des chants',
@@ -587,18 +722,17 @@ class _AddSongsPageState extends ConsumerState<AddSongsPage> {
   }
 
   Widget _line(SongList list, Work work) {
-    final present = list.works.contains(work.id);
+    final present =
+        _added.contains(work.id) ||
+        list.works.contains(work.id) && !_removed.contains(work.id);
     return Semantics(
       checked: present,
       child: WorkRow(
         work,
         trailing: SongMark(present),
-        onTap: () => tryChange(
-          context,
-          () => ref
-              .read(listsProvider.notifier)
-              .put(list, work.id, present: !present),
-        ),
+        onTap: () {
+          if (!busy) _toggle(list, work.id);
+        },
       ),
     );
   }

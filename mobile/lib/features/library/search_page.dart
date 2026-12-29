@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/theme.dart';
 import '../../core/widgets.dart';
+import '../auth/session.dart';
 import '../profile/more_menu.dart';
 import 'home_page.dart';
 import 'work_widgets.dart';
@@ -39,6 +40,8 @@ class _SearchPageState extends ConsumerState<SearchPage> {
 
   @override
   Widget build(BuildContext context) {
+    final scores = ref.watch(seesScoresProvider);
+    if (!scores && _kind == 'SCORE') _kind = null;
     final query = (
       search: _search,
       kind: _kind,
@@ -58,9 +61,9 @@ class _SearchPageState extends ConsumerState<SearchPage> {
           SearchField((search) => setState(() => _search = search)),
           const SizedBox(height: 20),
           _filter('Ressource', [
-            for (final (code, label) in const [
+            for (final (code, label) in [
               ('AUDIO', 'Audio'),
-              ('SCORE', 'Partition'),
+              if (scores) ('SCORE', 'Partition'),
               ('LYRICS', 'Paroles'),
             ])
               ChoiceButton(

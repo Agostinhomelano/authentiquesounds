@@ -8,6 +8,7 @@ from common.models import SyncedModel
 class ListKind(models.TextChoices):
     PLAYLIST = "PLAYLIST", "Playlist"
     ACTIVITY = "ACTIVITY", "Activité"
+    FAVORITE = "FAVORITE", "Favoris"
 
 
 class SongList(SyncedModel):
@@ -29,7 +30,10 @@ class SongList(SyncedModel):
             models.CheckConstraint(
                 condition=Q(kind="ACTIVITY") | Q(date=None, is_shared=False),
                 name="song_list_playlist_is_private",
-            )
+            ),
+            models.UniqueConstraint(
+                fields=["owner"], condition=Q(kind="FAVORITE"), name="song_list_favorites_once"
+            ),
         ]
 
     def __str__(self):

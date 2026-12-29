@@ -10,6 +10,7 @@ import '../auth/session.dart';
 import '../library/covers.dart';
 import '../library/models.dart';
 import '../library/my_lyrics.dart';
+import '../lists/heart.dart';
 import 'player.dart';
 
 class PlayerPage extends ConsumerWidget {
@@ -32,7 +33,10 @@ class PlayerPage extends ConsumerWidget {
                 style: body(14.5, 700),
               ),
             ),
-            const SizedBox(width: 44),
+            if (now == null)
+              const SizedBox(width: 44)
+            else
+              HeartButton(now.work.id),
           ],
         ),
         const SizedBox(height: 18),

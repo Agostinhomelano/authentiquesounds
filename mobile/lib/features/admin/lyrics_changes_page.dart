@@ -1,7 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../../app.dart';
 import '../../core/api.dart';
 import '../../core/theme.dart';
 import '../../core/widgets.dart';
@@ -9,144 +8,44 @@ import '../auth/login_page.dart';
 import '../library/lyrics_editor.dart';
 import '../library/repository.dart';
 import '../library/work_widgets.dart';
-
-typedef _Row = Map<String, dynamic>;
-typedef _Rows = ({List<_Row> rows, bool more});
-
-/// `path` : l'adresse, et `pages` : combien de pages de 30 sont montrées.
-final _changesProvider = FutureProvider.autoDispose
-    .family<_Rows, ({String path, int pages})>((ref, query) async {
-      final api = ref.watch(apiProvider);
-      final rows = <_Row>[];
-      var more = true;
-      for (var page = 1; more && page <= query.pages; page++) {
-        final json = await api.get(query.path, {'page': '$page'}) as _Row;
-        rows.addAll((json['results'] as List).cast<_Row>());
-        more = json['next'] != null;
-      }
-      return (rows: rows, more: more);
-    });
-
-String _day(String date) {
-  final d = DateTime.parse(date).toLocal();
-  String two(int n) => '$n'.padLeft(2, '0');
-  return '${two(d.day)}/${two(d.month)}/${d.year} à ${two(d.hour)}:'
-      '${two(d.minute)}';
-}
+import 'paged.dart';
 
 /// Toutes les corrections de paroles : celles faites pour tout le monde, et les
 /// versions personnelles des membres.
-class LyricsChangesPage extends ConsumerStatefulWidget {
+class LyricsChangesPage extends StatefulWidget {
   const LyricsChangesPage({super.key});
 
   @override
-  ConsumerState<LyricsChangesPage> createState() => _LyricsChangesPageState();
+  State<LyricsChangesPage> createState() => _LyricsChangesPageState();
 }
 
-class _LyricsChangesPageState extends ConsumerState<LyricsChangesPage> {
+class _LyricsChangesPageState extends State<LyricsChangesPage> {
   bool _copies = false;
-  int _pages = 1;
 
-  void _choose(bool copies) => setState(() {
-    _copies = copies;
-    _pages = 1;
-  });
+  void _choose(bool copies) => setState(() => _copies = copies);
 
   @override
-  Widget build(BuildContext context) {
-    final query = (
-      path: _copies ? 'lyrics/copies/' : 'lyrics/edits/',
-      pages: _pages,
-    );
-    final list = ref.watch(_changesProvider(query));
-    final data = list.value;
-    return AppPage(
-      onRefresh: () async {
-        ref.invalidate(_changesProvider);
-        try {
-          await ref.read(_changesProvider(query).future);
-        } on ApiException {
-          // La page montre déjà l'erreur.
-        }
-      },
-      children: [
-        BackHeader(
-          'Paroles corrigées',
-          onBack: () => goBack(context, '/settings'),
-        ),
-        const SizedBox(height: 18),
-        ChoiceStrip([
-          ChoiceButton('Pour tous', !_copies, () => _choose(false)),
-          ChoiceButton('Versions personnelles', _copies, () => _choose(true)),
-        ]),
-        const SizedBox(height: 18),
-        if (list.hasError && !list.isLoading)
-          ErrorPanel(
-            '${list.error}',
-            onRetry: () => ref.invalidate(_changesProvider(query)),
-          )
-        else if (data == null)
-          const Center(child: CircularProgressIndicator())
-        else if (data.rows.isEmpty)
-          Text(
-            _copies
-                ? 'Aucune version personnelle.'
-                : 'Aucune correction pour le moment.',
-            style: body(15, 400, AppColors.textSoft),
-          )
-        else ...[
-          for (final row in data.rows) _line(row),
-          if (data.more)
-            LinkButton('Voir la suite', () => setState(() => _pages++)),
-        ],
-      ],
-    );
-  }
-
-  Widget _line(_Row row) => Padding(
-    padding: const EdgeInsets.only(bottom: 8),
-    child: Material(
-      color: AppColors.surface,
-      borderRadius: BorderRadius.circular(14),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(14),
-        onTap: () => showModalBottomSheet<void>(
-          context: context,
-          backgroundColor: AppColors.surface,
-          isScrollControlled: true,
-          showDragHandle: true,
-          builder: (_) => _ChangeSheet(row, copy: _copies),
-        ),
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 12, 12, 12),
-          child: Row(
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(row['title'] as String, style: body(15.5, 600)),
-                    Text(
-                      '${row['member']} · '
-                      '${_day((row['updated_at'] ?? row['created_at']) as String)}',
-                      style: body(13, 400, AppColors.textSoft),
-                    ),
-                  ],
-                ),
-              ),
-              const AppIcon('right', size: 17, color: AppColors.textSoft),
-            ],
-          ),
-        ),
-      ),
-    ),
+  Widget build(BuildContext context) => PagedPage(
+    'Paroles corrigées',
+    path: _copies ? 'lyrics/copies/' : 'lyrics/edits/',
+    empty: _copies
+        ? 'Aucune version personnelle.'
+        : 'Aucune correction pour le moment.',
+    choices: ChoiceStrip([
+      ChoiceButton('Pour tous', !_copies, () => _choose(false)),
+      ChoiceButton('Versions personnelles', _copies, () => _choose(true)),
+    ]),
+    line: (row) => PagedLine(row['title'] as String, [
+      '${row['member']} · '
+          '${dayTime((row['updated_at'] ?? row['created_at']) as String)}',
+    ], _ChangeSheet(row, copy: _copies)),
   );
 }
 
 class _ChangeSheet extends ConsumerStatefulWidget {
   const _ChangeSheet(this.row, {required this.copy});
 
-  final _Row row;
+  final Json row;
   final bool copy;
 
   @override
@@ -154,14 +53,14 @@ class _ChangeSheet extends ConsumerStatefulWidget {
 }
 
 class _ChangeSheetState extends ConsumerState<_ChangeSheet> with FormSending {
-  _Row get _row => widget.row;
+  Json get _row => widget.row;
   String get _path =>
       'lyrics/${widget.copy ? 'copies' : 'edits'}/${_row['id']}/';
 
   void _do(String done, Future<void> Function(ApiClient api) action) =>
       submit(() async {
         await action(ref.read(apiProvider));
-        ref.invalidate(_changesProvider);
+        ref.invalidate(pagedProvider);
         try {
           await ref.read(catalogueProvider.notifier).refresh();
         } on ApiException {
@@ -206,7 +105,7 @@ class _ChangeSheetState extends ConsumerState<_ChangeSheet> with FormSending {
           done: 'Version corrigée.',
           save: (text, translation) async {
             await api.patch(_path, {'text': text, 'translation': translation});
-            if (mounted) ref.invalidate(_changesProvider);
+            if (mounted) ref.invalidate(pagedProvider);
           },
         ),
       ],
@@ -216,8 +115,8 @@ class _ChangeSheetState extends ConsumerState<_ChangeSheet> with FormSending {
 
   @override
   Widget build(BuildContext context) {
-    final _Row before;
-    final _Row after;
+    final Json before;
+    final Json after;
     if (widget.copy) {
       before = {
         'text': _row['original'],
@@ -225,8 +124,8 @@ class _ChangeSheetState extends ConsumerState<_ChangeSheet> with FormSending {
       };
       after = {'text': _row['text'], 'translation': _row['translation']};
     } else {
-      before = _row['before'] as _Row;
-      after = _row['after'] as _Row;
+      before = _row['before'] as Json;
+      after = _row['after'] as Json;
     }
     final undone = !widget.copy && _row['is_current'] == false;
     return SafeArea(

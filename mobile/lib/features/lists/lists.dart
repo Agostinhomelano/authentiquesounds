@@ -24,8 +24,12 @@ class SongList {
 
   final Map<String, dynamic> json;
 
+  /// L'adresse des favoris dans l'application, même s'ils sont vides.
+  static const favorites = 'favorites';
+
   String get id => json['id'] as String;
   bool get isActivity => json['kind'] == 'ACTIVITY';
+  bool get isFavorites => json['kind'] == 'FAVORITE';
   String get title => json['title'] as String;
   DateTime? get date => DateTime.tryParse(json['date'] as String? ?? '');
   bool get shared => json['is_shared'] as bool;
@@ -174,6 +178,45 @@ class ListsController extends AsyncNotifier<List<SongList>> {
     _replace,
     shown: (lists) => _replace(lists, list.withWorks(works)),
   );
+
+  /// Le cœur. La liste des favoris se crée au premier.
+  Future<SongList> love(String work, {required bool loved}) {
+    final path = 'favorites/$work/';
+    List<SongList> place(List<SongList> lists, SongList changed) => [
+      changed,
+      for (final list in lists)
+        if (!list.isFavorites) list,
+    ];
+    return _change(
+      () async => SongList(
+        await (loved ? _api.put(path) : _api.delete(path))
+            as Map<String, dynamic>,
+      ),
+      place,
+      shown: (lists) {
+        final now =
+            lists.where((list) => list.isFavorites).firstOrNull ??
+            SongList(const {
+              'id': SongList.favorites,
+              'kind': 'FAVORITE',
+              'title': 'Favoris',
+              'date': null,
+              'is_shared': false,
+              'owner': '',
+              'mine': true,
+              'works': <String>[],
+            });
+        return place(
+          lists,
+          now.withWorks([
+            if (loved) work,
+            for (final id in now.works)
+              if (id != work) id,
+          ]),
+        );
+      },
+    );
+  }
 
   /// Ajoute ou retire un chant.
   Future<SongList> put(SongList list, String work, {required bool present}) {

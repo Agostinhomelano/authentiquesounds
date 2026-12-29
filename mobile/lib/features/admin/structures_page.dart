@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../app.dart';
 import '../../core/api.dart';
+import '../../core/loading.dart';
 import '../../core/theme.dart';
 import '../../core/widgets.dart';
 import '../auth/login_page.dart';
@@ -124,7 +125,7 @@ class _Section extends ConsumerWidget {
             onRetry: () => ref.invalidate(_structureProvider(_path)),
           )
         else if (rows == null)
-          const Center(child: CircularProgressIndicator())
+          const LoadingRows()
         else ...[
           if (rows.isEmpty)
             Text(

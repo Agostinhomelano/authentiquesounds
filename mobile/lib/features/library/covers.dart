@@ -9,6 +9,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/api.dart';
 import '../../core/device.dart';
+import '../../core/loading.dart';
 import '../../core/theme.dart';
 import '../../core/widgets.dart';
 import '../auth/login_page.dart';
@@ -121,12 +122,14 @@ class SongCover extends ConsumerWidget {
     if (bytes == null) {
       return image.hasError
           ? drawing
-          : Container(
-              width: size,
-              height: size,
-              decoration: BoxDecoration(
-                color: AppColors.surfaceHigh,
-                borderRadius: BorderRadius.circular(radius),
+          : Pulse(
+              child: Container(
+                width: size,
+                height: size,
+                decoration: BoxDecoration(
+                  color: AppColors.surfaceHigh,
+                  borderRadius: BorderRadius.circular(radius),
+                ),
               ),
             );
     }
@@ -178,35 +181,41 @@ class _CoverSheet extends ConsumerStatefulWidget {
 }
 
 class _CoverSheetState extends ConsumerState<_CoverSheet> with FormSending {
-  void _send(Future<bool> Function(ApiClient api, String path) action) =>
-      submit(() async {
-        final path = 'works/${widget.work.id}/cover/edit/';
-        if (!await action(ref.read(apiProvider), path)) return;
-        try {
-          await ref.read(catalogueProvider.notifier).refresh();
-        } on ApiException {
-          // L'image est changée. Elle s'affichera à la prochaine mise à jour.
-        }
-        if (!mounted) return;
-        showMessage(context, 'Image mise à jour.');
-        Navigator.pop(context);
-      });
+  /// La photo choisie, ou la partition. Rien n'est envoyé avant « Valider ».
+  Uint8List? _photo;
+  bool _score = false;
 
-  void _choose() => _send((api, path) async {
-    final Uint8List? bytes;
-    try {
-      bytes = await ref.read(picturePickerProvider)();
-    } on Exception {
-      throw const ApiException('Impossible d’accéder à tes photos.', status: 0);
-    }
-    if (bytes == null) return false;
-    await api.upload(path, bytes, 'image.jpg');
-    return true;
+  void _pick({Uint8List? photo, bool score = false}) => setState(() {
+    _photo = photo;
+    _score = score;
   });
 
-  void _reset() => _send((api, path) async {
-    await api.delete(path);
-    return true;
+  Future<void> _choose() async {
+    try {
+      final photo = await ref.read(picturePickerProvider)();
+      if (photo == null || !mounted) return;
+      _pick(photo: photo);
+    } on Exception {
+      if (mounted) showMessage(context, 'Impossible d’accéder à tes photos.');
+    }
+  }
+
+  void _save() => submit(() async {
+    final api = ref.read(apiProvider);
+    final path = 'works/${widget.work.id}/cover/edit/';
+    if (_photo case final photo?) {
+      await api.upload(path, photo, 'image.jpg');
+    } else {
+      await api.delete(path);
+    }
+    try {
+      await ref.read(catalogueProvider.notifier).refresh();
+    } on ApiException {
+      // L'image est changée. Elle s'affichera à la prochaine mise à jour.
+    }
+    if (!mounted) return;
+    showMessage(context, 'Image mise à jour.');
+    Navigator.pop(context);
   });
 
   @override
@@ -225,13 +234,38 @@ class _CoverSheetState extends ConsumerState<_CoverSheet> with FormSending {
             ErrorPanel(fieldError('file') ?? error!.message),
             const SizedBox(height: 14),
           ],
-          AppButton('Choisir une photo', busy: busy, onPressed: _choose),
+          if (_photo case final photo?) ...[
+            Center(
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(16),
+                child: Image.memory(
+                  photo,
+                  width: 160,
+                  height: 160,
+                  fit: BoxFit.cover,
+                  semanticLabel: 'Photo choisie',
+                ),
+              ),
+            ),
+            const SizedBox(height: 16),
+          ],
+          AppButton(
+            _photo == null ? 'Choisir une photo' : 'Choisir une autre photo',
+            secondary: true,
+            onPressed: busy ? null : _choose,
+          ),
           const SizedBox(height: 10),
           AppButton(
             'Utiliser la partition comme image',
-            icon: 'sheet',
+            icon: _score ? 'check' : 'sheet',
             secondary: true,
-            onPressed: busy ? null : _reset,
+            onPressed: busy ? null : () => _pick(score: !_score),
+          ),
+          const SizedBox(height: 18),
+          AppButton(
+            'Valider',
+            busy: busy,
+            onPressed: _photo == null && !_score ? null : _save,
           ),
         ],
       ),

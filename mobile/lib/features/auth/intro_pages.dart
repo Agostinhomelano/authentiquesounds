@@ -1,11 +1,31 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/loading.dart';
 import '../../core/theme.dart';
 import '../../core/widgets.dart';
 import 'session.dart';
+
+/// Le temps de voir l'ouverture. Court : on vient pour chanter.
+final openingTimeProvider = Provider((_) => const Duration(milliseconds: 1600));
+
+/// Vrai quand l'ouverture animée est finie.
+class _Opening extends Notifier<bool> {
+  @override
+  bool build() {
+    final time = ref.watch(openingTimeProvider);
+    if (time == Duration.zero) return true;
+    final timer = Timer(time, () => state = true);
+    ref.onDispose(timer.cancel);
+    return false;
+  }
+}
+
+final openingProvider = NotifierProvider<_Opening, bool>(_Opening.new);
 
 class SplashPage extends StatelessWidget {
   const SplashPage({super.key});
@@ -26,15 +46,20 @@ class SplashPage extends StatelessWidget {
           fit: BoxFit.scaleDown,
           child: Column(
             children: [
-              const Emblem(168),
+              const Appear(from: .7, child: Emblem(168)),
               const SizedBox(height: 26),
-              const Wordmark(52),
+              const Appear(after: .2, child: Wordmark(52)),
               const SizedBox(height: 26),
-              Text(
-                'Église Nouvelle Apostolat Authentique\nRDC',
-                textAlign: TextAlign.center,
-                style: body(14.5, 500, AppColors.textOnWood),
+              Appear(
+                after: .35,
+                child: Text(
+                  'Église Nouvelle Apostolat Authentique\nRDC',
+                  textAlign: TextAlign.center,
+                  style: body(14.5, 500, AppColors.textOnWood),
+                ),
               ),
+              const SizedBox(height: 30),
+              const SoundLoader(size: 34),
             ],
           ),
         ),
@@ -97,7 +122,7 @@ class IntroPage extends ConsumerWidget {
                         children: [
                           SizedBox(height: height * .3),
                           Text(
-                            'Écoute ta voix, suis ta partition.',
+                            'Écoute ta voix, suis les paroles.',
                             style: title(36),
                           ),
                           const SizedBox(height: 12),

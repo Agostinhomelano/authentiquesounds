@@ -12,6 +12,7 @@ import '../../app.dart';
 import '../../core/api.dart';
 import '../../core/device.dart';
 import '../../core/fetch.dart';
+import '../../core/loading.dart';
 import '../../core/theme.dart';
 import '../../core/widgets.dart';
 import '../auth/session.dart';
@@ -26,7 +27,10 @@ typedef _Sheet = ({File file, int? pdfPage});
 /// Les pages d'une partition : le fichier téléchargé, ou celui du serveur gardé
 /// le temps de la lecture.
 final _sheetsProvider = FutureProvider.autoDispose
-    .family<List<_Sheet>, ({String work, String resource})>((ref, id) async {
+    .family<List<_Sheet>, ({String work, String resource, Resource? preview})>((
+      ref,
+      id,
+    ) async {
       final device = ref.watch(deviceProvider);
       if (!device.canStore) {
         throw const ApiException(
@@ -35,12 +39,16 @@ final _sheetsProvider = FutureProvider.autoDispose
         );
       }
       final api = ref.watch(apiProvider);
-      final work = await ref.watch(workProvider(id.work).future);
-      final score = [
-        for (final version in work.versions)
-          for (final resource in version.resources)
-            if (resource.id == id.resource) resource,
-      ].firstOrNull;
+      final work = id.preview == null
+          ? await ref.watch(workProvider(id.work).future)
+          : null;
+      final score =
+          id.preview ??
+          [
+            for (final version in work!.versions)
+              for (final resource in version.resources)
+                if (resource.id == id.resource) resource,
+          ].firstOrNull;
       if (score == null) {
         throw const ApiException(
           'Cette partition n’est plus disponible.',
@@ -123,10 +131,13 @@ final _pictureProvider = FutureProvider.autoDispose
 /// Lecteur de partitions : les pages se suivent et défilent sous le doigt.
 /// Deux doigts, ou deux touches rapides, agrandissent.
 class ScorePage extends ConsumerStatefulWidget {
-  const ScorePage(this.songId, this.resourceId, {super.key});
+  const ScorePage(this.songId, this.resourceId, {super.key, this.preview});
 
   final String songId;
   final String resourceId;
+
+  /// Une partition pas encore publiée : elle n'est pas dans la bibliothèque.
+  final ({String title, Resource score})? preview;
 
   @override
   ConsumerState<ScorePage> createState() => _ScorePageState();
@@ -255,9 +266,16 @@ class _ScorePageState extends ConsumerState<ScorePage> {
 
   @override
   Widget build(BuildContext context) {
-    final id = (work: widget.songId, resource: widget.resourceId);
+    final preview = widget.preview;
+    final id = (
+      work: widget.songId,
+      resource: widget.resourceId,
+      preview: preview?.score,
+    );
     final sheets = ref.watch(_sheetsProvider(id));
-    final work = ref.watch(workProvider(widget.songId)).value;
+    final work = preview != null
+        ? null
+        : ref.watch(workProvider(widget.songId)).value;
     final score = work?.versions
         .expand((version) => version.resources)
         .where((resource) => resource.id == widget.resourceId)
@@ -269,11 +287,13 @@ class _ScorePageState extends ConsumerState<ScorePage> {
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 20),
               child: BackHeader(
-                work?.title ?? 'Partition',
-                onBack: () => goBack(context, '/song/${widget.songId}'),
+                preview?.title ?? work?.title ?? 'Partition',
+                onBack: () => preview != null
+                    ? Navigator.pop(context)
+                    : goBack(context, '/song/${widget.songId}'),
               ),
             ),
-            if (sheets.value case final value?)
+            if (sheets.value case final value? when preview == null)
               Padding(
                 padding: const EdgeInsets.fromLTRB(20, 6, 20, 10),
                 child: _status(work?.title ?? 'Chant', score, value),
@@ -293,7 +313,7 @@ class _ScorePageState extends ConsumerState<ScorePage> {
                       onRetry: () => ref.invalidate(_sheetsProvider(id)),
                     ),
                   ),
-                _ => const Center(child: CircularProgressIndicator()),
+                _ => const SoundLoader(),
               },
             ),
           ],
@@ -487,7 +507,7 @@ class _SheetView extends ConsumerWidget {
           errorBuilder: (_, _, _) =>
               const Center(child: Text('Impossible d’afficher cette page.')),
         ),
-        null => const Center(child: CircularProgressIndicator()),
+        null => const SoundLoader(),
       },
     );
   }

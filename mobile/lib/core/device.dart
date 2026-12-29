@@ -7,6 +7,9 @@ import 'package:path_provider/path_provider.dart';
 
 enum Network { wifi, mobile, none }
 
+/// Un fichier choisi, copié dans le dossier temporaire de l'application.
+typedef PickedFile = ({String path, String name, int size});
+
 /// Ce que l'application demande au téléphone (voir DevicePlugin.kt).
 /// Les tests le remplacent par un faux.
 class Device {
@@ -46,6 +49,22 @@ class Device {
   /// Android, trop ancien, a ouvert le partage à la place.
   Future<bool> save(String path, String name, String mime) async => (await _pdf
       .invokeMethod<bool>('save', {'path': path, 'name': name, 'mime': mime}))!;
+
+  /// Laisse choisir des fichiers dans le téléphone. Vide si on renonce.
+  Future<List<PickedFile>> pick(List<String> mimes, {bool many = false}) async {
+    final found = await _app.invokeListMethod<Map<Object?, Object?>>('pick', {
+      'mimes': mimes,
+      'many': many,
+    });
+    return [
+      for (final file in found ?? const <Map<Object?, Object?>>[])
+        (
+          path: file['path']! as String,
+          name: file['name']! as String,
+          size: file['size']! as int,
+        ),
+    ];
+  }
 
   /// La version installée. `build` augmente à chaque version publiée.
   Future<({String name, int build})> version() async {

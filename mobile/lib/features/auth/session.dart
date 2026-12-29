@@ -1,9 +1,17 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/api.dart';
+
+String roleName(Object? code) => switch (code) {
+  'ADMIN' => 'Administrateur',
+  'SOUS_ADMIN' => 'Sous-administrateur',
+  'DIRIGEANT' => 'Dirigeant',
+  _ => 'Choriste',
+};
 
 class Member {
   Member(this.json);
@@ -19,13 +27,18 @@ class Member {
   ].where((part) => part != null && part != '').join(' ');
   String get email => json['email'] as String;
   String get phone => json['phone'] as String? ?? '';
-  String get role => switch (json['role']) {
-    'ADMIN' => 'Administrateur',
-    'DIRIGEANT' => 'Dirigeant',
-    _ => 'Choriste',
-  };
-  bool get isAdministrator => json['role'] == 'ADMIN';
-  bool get canPublish => isAdministrator || json['role'] == 'DIRIGEANT';
+  String? get photo => json['photo'] as String?;
+  String get roleCode => json['role'] as String;
+
+  /// Ce qu'un dirigeant dirige : COMMUNITY, FLOCK ou DISTRICT.
+  String get level => json['level'] as String? ?? '';
+  String? get leads => json['leads'] as String?;
+  String get roleAndPlace => [roleName(roleCode), ?leads].join(' · ');
+
+  /// Le seul qui nomme ou retire un administrateur.
+  bool get isMain => roleCode == 'ADMIN';
+  bool get isAdministrator => isMain || roleCode == 'SOUS_ADMIN';
+  bool get canPublish => isAdministrator || roleCode == 'DIRIGEANT';
   String? get ministry =>
       (json['ministry'] as Map<String, dynamic>?)?['label'] as String?;
   Map<String, dynamic>? get community =>
@@ -40,6 +53,13 @@ class Session {
   final Member? member;
   final bool introSeen;
 }
+
+/// Les partitions sont réservées aux dirigeants et aux administrateurs. Django
+/// refuse les fichiers aux autres ; ici, on ne les propose pas.
+final seesScoresProvider = Provider(
+  (ref) =>
+      ref.watch(sessionProvider.select((s) => s.member?.canPublish ?? false)),
+);
 
 /// Un code vient d'être envoyé par e-mail.
 class CodeSent {
@@ -175,6 +195,14 @@ class SessionController extends Notifier<Session> {
   /// Seuls les champs changés sont envoyés.
   Future<void> updateMember(Map<String, dynamic> changes) async =>
       _keep(await _api.patch('me/', changes) as Map<String, dynamic>);
+
+  /// Sans photo, retire celle du profil.
+  Future<void> changePhoto(Uint8List? photo) async => _keep(
+    (photo == null
+            ? await _api.delete('me/photo/')
+            : await _api.upload('me/photo/', photo, 'photo.jpg'))
+        as Map<String, dynamic>,
+  );
 
   /// Le serveur ferme les autres appareils et rend une session neuve à celui-ci.
   Future<void> changePassword(String current, String password) async => _open(

@@ -7,13 +7,26 @@ from django.db.models import Q
 from django.utils import timezone
 
 from common.models import SyncedModel, uuid7
+from media.models import MediaFile
 from organizations.models import Community, Ministry
 
 
 class Role(models.TextChoices):
     CHORISTE = "CHORISTE", "Choriste"
     DIRIGEANT = "DIRIGEANT", "Dirigeant"
+    SOUS_ADMIN = "SOUS_ADMIN", "Sous-administrateur"
     ADMIN = "ADMIN", "Administrateur"
+
+
+ADMINS = (Role.ADMIN, Role.SOUS_ADMIN)
+
+
+class Level(models.TextChoices):
+    """Ce qu'un dirigeant dirige. Il répond aux demandes venues de là."""
+
+    COMMUNITY = "COMMUNITY", "Communauté"
+    FLOCK = "FLOCK", "Bergerie"
+    DISTRICT = "DISTRICT", "District"
 
 
 class Sex(models.TextChoices):
@@ -78,6 +91,21 @@ class User(AbstractBaseUser, SyncedModel):
         help_text="Vide : aucun ministère. Toujours vide pour une femme.",
     )
     role = models.CharField("rôle", max_length=10, choices=Role, default=Role.CHORISTE)
+    level = models.CharField(
+        "niveau", max_length=9, choices=Level, blank=True, help_text="Pour un dirigeant seulement."
+    )
+    # Fixée avec le rôle : changer sa communauté dans son profil ne donne aucun droit ailleurs.
+    led_community = models.ForeignKey(
+        Community,
+        models.PROTECT,
+        related_name="leaders",
+        null=True,
+        editable=False,
+        verbose_name="communauté dirigée",
+    )
+    photo = models.ForeignKey(
+        MediaFile, models.PROTECT, related_name="portraits", null=True, editable=False
+    )
     is_active = models.BooleanField(
         "actif", default=True, help_text="Décocher pour bloquer le compte."
     )
@@ -113,25 +141,46 @@ class User(AbstractBaseUser, SyncedModel):
 
     @property
     def is_administrator(self):
+        """Administrateur ou sous-administrateur : mêmes droits sur les chants et les membres."""
+        return self.is_active and self.role in ADMINS
+
+    @property
+    def is_main_administrator(self):
+        """Lui seul nomme ou retire un administrateur."""
         return self.is_active and self.role == Role.ADMIN
 
     @property
     def can_publish(self):
-        return self.is_active and self.role in (Role.DIRIGEANT, Role.ADMIN)
+        return self.is_active and self.role in (Role.DIRIGEANT, *ADMINS)
+
+    @property
+    def leads(self):
+        """Nom de la structure dirigée, ou rien."""
+        place = self.led_community
+        if self.role != Role.DIRIGEANT or place is None:
+            return None
+        return {Level.FLOCK: place.flock, Level.DISTRICT: place.district}.get(self.level, place)
+
+    @property
+    def photo_url(self):
+        """Change avec la photo. Réservée aux membres connectés."""
+        if self.photo is None:
+            return None
+        return f"/api/v1/users/{self.pk}/photo/?v={self.photo.sha256[:12]}"
 
     # L'administration Django s'ouvre avec le rôle : une seule source de vérité.
     @property
     def is_staff(self):
-        return self.is_administrator
+        return self.is_main_administrator
 
     def has_perm(self, perm, obj=None):
-        return self.is_administrator
+        return self.is_main_administrator
 
     def has_perms(self, perms, obj=None):
-        return self.is_administrator
+        return self.is_main_administrator
 
     def has_module_perms(self, app_label):
-        return self.is_administrator
+        return self.is_main_administrator
 
 
 class RoleChange(models.Model):
@@ -143,6 +192,7 @@ class RoleChange(models.Model):
     )
     old_role = models.CharField("ancien rôle", max_length=10, choices=Role)
     new_role = models.CharField("nouveau rôle", max_length=10, choices=Role)
+    level = models.CharField("niveau", max_length=9, choices=Level, blank=True)
     reason = models.CharField("motif", max_length=300)
     changed_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, models.PROTECT, related_name="+", verbose_name="décidé par"
@@ -156,6 +206,38 @@ class RoleChange(models.Model):
 
     def __str__(self):
         return f"{self.user} : {self.old_role} → {self.new_role}"
+
+
+class LeaderRequest(SyncedModel):
+    """Un choriste demande à être dirigeant. Un seul accord suffit."""
+
+    class Status(models.TextChoices):
+        PENDING = "PENDING", "En attente"
+        ACCEPTED = "ACCEPTED", "Acceptée"
+        REFUSED = "REFUSED", "Refusée"
+        CANCELLED = "CANCELLED", "Annulée"
+
+    user = models.ForeignKey(User, models.PROTECT, related_name="leader_requests")
+    message = models.CharField(max_length=300, blank=True)
+    status = models.CharField("statut", max_length=9, choices=Status, default=Status.PENDING)
+    # Rempli avec la réponse : jusque-là, c'est la communauté actuelle du membre qui compte.
+    community = models.ForeignKey(Community, models.PROTECT, related_name="+", null=True)
+    decided_by = models.ForeignKey(User, models.PROTECT, related_name="+", null=True)
+    decided_at = models.DateTimeField(null=True)
+    reason = models.CharField("motif", max_length=300, blank=True)
+
+    class Meta:
+        verbose_name = "demande de dirigeant"
+        verbose_name_plural = "demandes de dirigeant"
+        ordering = ["created_at", "id"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["user"], condition=Q(status="PENDING"), name="leader_request_once"
+            )
+        ]
+
+    def __str__(self):
+        return f"{self.user} : {self.get_status_display()}"
 
 
 class EmailCode(models.Model):

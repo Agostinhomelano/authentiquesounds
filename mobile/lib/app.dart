@@ -4,7 +4,10 @@ import 'package:material_ui/material_ui.dart';
 
 import 'core/theme.dart';
 import 'core/widgets.dart';
+import 'features/admin/duplicates_page.dart';
 import 'features/admin/lyrics_changes_page.dart';
+import 'features/admin/reports_page.dart';
+import 'features/admin/trash_page.dart';
 import 'features/admin/structures_page.dart';
 import 'features/auth/code_page.dart';
 import 'features/auth/intro_pages.dart';
@@ -16,10 +19,14 @@ import 'features/downloads/downloads.dart';
 import 'features/downloads/downloads_page.dart';
 import 'features/library/home_page.dart';
 import 'features/library/lyrics_page.dart';
+import 'features/library/manage.dart';
+import 'features/library/publish_page.dart';
 import 'features/library/score_page.dart';
 import 'features/library/search_page.dart';
 import 'features/library/song_page.dart';
 import 'features/lists/lists_pages.dart';
+import 'features/people/leader_requests.dart';
+import 'features/people/members_page.dart';
 import 'features/player/lock_screen.dart';
 import 'features/player/mini_player.dart';
 import 'features/player/player.dart';
@@ -31,12 +38,14 @@ import 'features/profile/settings_page.dart';
 
 const _outside = {'/intro', '/login', '/signup', '/code', '/reset'};
 
+const _adminPages = {'/lyrics-changes', '/reports', '/duplicates', '/trash'};
+
 /// Ce qui décide des pages permises.
 Object _access(Session session) => (
   session.ready,
   session.introSeen,
   session.member != null,
-  session.member?.isAdministrator,
+  session.member?.roleCode,
 );
 
 final routerProvider = Provider<GoRouter>((ref) {
@@ -54,6 +63,7 @@ final routerProvider = Provider<GoRouter>((ref) {
       changes.value++;
     }
   });
+  ref.listen(openingProvider, (_, _) => changes.value++);
   ref.onDispose(changes.dispose);
   router = GoRouter(
     initialLocation: '/home',
@@ -61,7 +71,7 @@ final routerProvider = Provider<GoRouter>((ref) {
     redirect: (context, state) {
       final session = ref.read(sessionProvider);
       final here = state.matchedLocation;
-      if (!session.ready) {
+      if (!session.ready || !ref.read(openingProvider)) {
         // On retient la page demandée pendant l'ouverture.
         return here == '/splash'
             ? null
@@ -81,7 +91,13 @@ final routerProvider = Provider<GoRouter>((ref) {
       if (session.member != null && _outside.contains(here)) return '/home';
       // Confort seulement : c'est Django qui refuse les droits.
       if (here.startsWith('/account') && session.member == null ||
-          (here.startsWith('/structures') || here == '/lyrics-changes') &&
+          (here == '/publish' || here.endsWith('/add')) &&
+              !here.startsWith('/lists/') &&
+              !(session.member?.canPublish ?? false) ||
+          here == '/requests' && !(session.member?.canPublish ?? false) ||
+          (here.startsWith('/structures') ||
+                  here.startsWith('/members') ||
+                  _adminPages.contains(here)) &&
               !(session.member?.isAdministrator ?? false)) {
         return '/home';
       }
@@ -103,8 +119,9 @@ final routerProvider = Provider<GoRouter>((ref) {
           _ => const LoginPage(),
         },
       ),
-      StatefulShellRoute.indexedStack(
+      StatefulShellRoute(
         builder: (_, _, shell) => _Shell(shell),
+        navigatorContainerBuilder: _TabPages.new,
         branches: [
           for (final (path, page) in const [
             ('/home', HomePage()),
@@ -113,6 +130,8 @@ final routerProvider = Provider<GoRouter>((ref) {
             ('/lists', ListsPage()),
           ])
             StatefulShellBranch(
+              // Prête avant d'y glisser le doigt.
+              preload: true,
               routes: [GoRoute(path: path, builder: (_, _) => page)],
             ),
         ],
@@ -136,10 +155,25 @@ final routerProvider = Provider<GoRouter>((ref) {
         path: '/account/password',
         builder: (_, _) => const PasswordPage(),
       ),
+      GoRoute(path: '/requests', builder: (_, _) => const RequestsPage()),
+      GoRoute(
+        path: '/members',
+        builder: (_, _) => const MembersPage(),
+        routes: [
+          GoRoute(
+            path: ':id',
+            builder: (_, state) => MemberPage(state.pathParameters['id']!),
+          ),
+        ],
+      ),
+      GoRoute(path: '/publish', builder: (_, _) => const PublishPage()),
       GoRoute(
         path: '/lyrics-changes',
         builder: (_, _) => const LyricsChangesPage(),
       ),
+      GoRoute(path: '/reports', builder: (_, _) => const ReportsPage()),
+      GoRoute(path: '/duplicates', builder: (_, _) => const DuplicatesPage()),
+      GoRoute(path: '/trash', builder: (_, _) => const TrashPage()),
       GoRoute(
         path: '/structures',
         builder: (_, _) => const StructuresPage(),
@@ -160,6 +194,15 @@ final routerProvider = Provider<GoRouter>((ref) {
         path: '/song/:id',
         builder: (_, state) => SongPage(state.pathParameters['id']!),
         routes: [
+          GoRoute(
+            path: 'edit',
+            builder: (_, state) => ManageSongPage(state.pathParameters['id']!),
+          ),
+          GoRoute(
+            path: 'add',
+            builder: (_, state) =>
+                PublishPage(work: state.pathParameters['id']),
+          ),
           GoRoute(
             path: 'score/:resource',
             builder: (_, state) => ScorePage(
@@ -230,6 +273,89 @@ class App extends ConsumerWidget {
       routerConfig: ref.watch(routerProvider),
       builder: (_, child) => OfflineNotice(child!),
     );
+  }
+}
+
+/// Les quatre onglets côte à côte : on passe de l'un à l'autre en glissant.
+class _TabPages extends StatefulWidget {
+  const _TabPages(BuildContext _, this.shell, this.pages);
+
+  final StatefulNavigationShell shell;
+  final List<Widget> pages;
+
+  @override
+  State<_TabPages> createState() => _TabPagesState();
+}
+
+class _TabPagesState extends State<_TabPages> {
+  late final _pages = PageController(initialPage: widget.shell.currentIndex);
+
+  /// L'onglet demandé par un bouton : ceux qu'on traverse ne comptent pas.
+  int? _target;
+
+  @override
+  void didUpdateWidget(_TabPages old) {
+    super.didUpdateWidget(old);
+    final index = widget.shell.currentIndex;
+    if (index == old.shell.currentIndex) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) => _goTo(index));
+  }
+
+  Future<void> _goTo(int index) async {
+    if (!mounted || !_pages.hasClients) return;
+    if (_pages.page?.round() == index && _target == null) return;
+    _target = index;
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _pages.jumpToPage(index);
+    } else {
+      await _pages.animateToPage(
+        index,
+        duration: const Duration(milliseconds: 260),
+        curve: Curves.easeOutCubic,
+      );
+    }
+    if (_target != index || !mounted) return;
+    _target = null;
+    // Un doigt a pu arrêter le mouvement en route.
+    final page = _pages.page!.round();
+    if (page != index) widget.shell.goBranch(page);
+  }
+
+  @override
+  void dispose() {
+    _pages.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => PageView(
+    controller: _pages,
+    onPageChanged: (index) {
+      if (_target == null) widget.shell.goBranch(index);
+    },
+    children: [for (final page in widget.pages) _KeptPage(page)],
+  );
+}
+
+/// Garde la recherche et la position d'un onglet qu'on quitte.
+class _KeptPage extends StatefulWidget {
+  const _KeptPage(this.child);
+
+  final Widget child;
+
+  @override
+  State<_KeptPage> createState() => _KeptPageState();
+}
+
+class _KeptPageState extends State<_KeptPage>
+    with AutomaticKeepAliveClientMixin {
+  @override
+  bool get wantKeepAlive => true;
+
+  @override
+  Widget build(BuildContext context) {
+    super.build(context);
+    return widget.child;
   }
 }
 

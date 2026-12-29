@@ -684,6 +684,21 @@ class Emblem extends StatelessWidget {
   );
 }
 
+/// Le logo de l'application, le même que son icône sur le téléphone.
+class AppLogo extends StatelessWidget {
+  const AppLogo(this.size, {super.key});
+
+  final double size;
+
+  @override
+  Widget build(BuildContext context) => SvgPicture.asset(
+    'assets/icon/icone.svg',
+    width: size,
+    height: size,
+    excludeFromSemantics: true,
+  );
+}
+
 class Wordmark extends StatelessWidget {
   const Wordmark(this.size, {super.key});
 

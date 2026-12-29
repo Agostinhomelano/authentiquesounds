@@ -38,6 +38,7 @@ class FileServer {
   bool portal = false;
   bool ignoreRange = false;
   int? status;
+  String role = 'DIRIGEANT';
 
   late final HttpServer _server;
   late final int _port;
@@ -65,7 +66,7 @@ class FileServer {
       return json({'access': 'a', 'refresh': 'r'});
     }
     if (path == 'auth/logout/') return json({});
-    if (path == 'me/') return json(member());
+    if (path == 'me/') return json(member({'role': role}));
     if (path == 'categories/') return json([]);
     if (path == 'works/changes/') {
       return json(changes(works, seq: seq, removed: removed));
@@ -240,6 +241,25 @@ void main() {
     await open(network: Network.none);
     await done('a');
     expect(downloads.files('a'), isNotNull);
+  });
+
+  test('une partition s’efface si le membre n’est plus dirigeant', () async {
+    final score = {...audio('p'), 'kind': 'SCORE'};
+    server
+      ..works = [
+        song(resources: [audio('a'), score]),
+      ]
+      ..seq = 2;
+    await box.read(catalogueProvider.notifier).refresh();
+    await add(['a']);
+    await downloads.add('w1', [Resource.fromJson(score)]);
+    await done('a');
+    await done('p');
+    server.role = 'CHORISTE';
+    await box.read(sessionProvider.notifier).refreshMember();
+    await until(() => now().of('p').isEmpty);
+    expect(downloads.files('a'), isNotNull);
+    expect(folder.listSync(), hasLength(1));
   });
 
   test('une coupure reprend au même octet', () async {

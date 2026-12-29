@@ -4,7 +4,7 @@ from rest_framework import serializers
 
 from organizations.models import Community, Ministry
 
-from .models import Role, RoleChange, Sex, User, normalize_phone
+from .models import LeaderRequest, Level, Role, RoleChange, Sex, User, normalize_phone
 
 
 def check_password_strength(password, user, field="password"):
@@ -49,13 +49,16 @@ class RegisterSerializer(ProfileSerializer):
     # Déclaré ici pour ne pas hériter du contrôle d'unicité, qui révélerait les comptes.
     email = serializers.EmailField(max_length=254)
     password = serializers.CharField(write_only=True, max_length=128, trim_whitespace=False)
+    leader_request = serializers.BooleanField(
+        required=False, help_text="Demande à être dirigeant. Le compte reste choriste."
+    )
 
     class Meta(ProfileSerializer.Meta):
-        fields = ["email", "password", *ProfileSerializer.Meta.fields]
+        fields = ["email", "password", "leader_request", *ProfileSerializer.Meta.fields]
 
     def validate(self, attrs):
         attrs = super().validate(attrs)
-        profile = {k: v for k, v in attrs.items() if k != "password"}
+        profile = {k: v for k, v in attrs.items() if k not in ("password", "leader_request")}
         check_password_strength(attrs["password"], User(**profile))
         return attrs
 
@@ -86,12 +89,14 @@ class UserSerializer(serializers.ModelSerializer):
     community = CommunityDetailSerializer()
     ministry = MinistryDetailSerializer()
     email_verified = serializers.SerializerMethodField()
+    leads = serializers.CharField(default=None, allow_null=True, help_text="Structure dirigée.")
+    photo = serializers.CharField(source="photo_url", allow_null=True)
 
     class Meta:
         model = User
         fields = [
             "id", "email", "email_verified", "phone", "nom", "postnom", "prenom", "sex",
-            "role", "community", "ministry", "is_active", "created_at",
+            "role", "level", "leads", "photo", "community", "ministry", "is_active", "created_at",
         ]  # fmt: skip
         read_only_fields = fields
 
@@ -104,7 +109,7 @@ class RoleChangeSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = RoleChange
-        fields = ["old_role", "new_role", "reason", "changed_by", "created_at"]
+        fields = ["old_role", "new_role", "level", "reason", "changed_by", "created_at"]
 
 
 class UserDetailSerializer(UserSerializer):
@@ -117,7 +122,44 @@ class UserDetailSerializer(UserSerializer):
 
 class ChangeRoleSerializer(serializers.Serializer):
     role = serializers.ChoiceField(Role.choices)
+    level = serializers.ChoiceField(
+        Level.choices, required=False, help_text="Pour un dirigeant. Par défaut : sa communauté."
+    )
     reason = serializers.CharField(max_length=300, min_length=3)
+
+
+class AskSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = LeaderRequest
+        fields = ["message", "status", "reason", "created_at", "decided_at"]
+        read_only_fields = ["status", "reason", "created_at", "decided_at"]
+
+
+class RefuseSerializer(serializers.Serializer):
+    reason = serializers.CharField(max_length=300, required=False, allow_blank=True)
+
+
+class LeaderRequestSerializer(serializers.ModelSerializer):
+    """Ce qu'il faut pour reconnaître la personne. Ni e-mail, ni téléphone."""
+
+    user = serializers.UUIDField(source="user_id")
+    name = serializers.CharField(source="user.__str__")
+    photo = serializers.CharField(source="user.photo_url", allow_null=True)
+    ministry = serializers.CharField(source="user.ministry.label", default=None)
+    community = serializers.CharField(source="user.community.name", default=None)
+    flock = serializers.CharField(source="user.community.flock.name", default=None)
+    district = serializers.CharField(source="user.community.district.name", default=None)
+
+    class Meta:
+        model = LeaderRequest
+        fields = [
+            "id", "user", "name", "photo", "ministry", "community", "flock", "district",
+            "message", "created_at",
+        ]  # fmt: skip
+
+
+class PhotoSerializer(serializers.Serializer):
+    file = serializers.FileField()
 
 
 class EmailSerializer(serializers.Serializer):

@@ -54,8 +54,10 @@ class TabHeader extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Row(
     children: [
+      const AppLogo(36),
+      const SizedBox(width: 11),
       Expanded(
-        child: Semantics(header: true, child: Text(text, style: title(28))),
+        child: Semantics(header: true, child: Text(text, style: title(26))),
       ),
       ?action,
       const MoreMenu(),

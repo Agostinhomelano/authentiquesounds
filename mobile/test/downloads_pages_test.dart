@@ -45,6 +45,7 @@ void main() {
     List<Download> items, {
     Blocked? blocked,
     bool account = true,
+    String role = 'DIRIGEANT',
     Size size = const Size(360, 740),
   }) async {
     device = FakeDevice();
@@ -54,12 +55,15 @@ void main() {
       FakeServer({
         'GET works/changes/': (_) => (200, changes(works)),
         'GET categories/': (_) => (200, <Object>[]),
-        'GET me/': (_) => (200, member()),
+        'GET me/': (_) => (200, member({'role': role})),
         'POST auth/refresh/': (_) => (200, {'access': 'a', 'refresh': 'r'}),
       }),
       MemoryStore({
         'intro_seen': '1',
-        if (account) ...{'refresh_token': 'r', 'member': jsonEncode(member())},
+        if (account) ...{
+          'refresh_token': 'r',
+          'member': jsonEncode(member({'role': role})),
+        },
       }),
       size: size,
       device: device,
@@ -148,7 +152,7 @@ void main() {
   ];
 
   testWidgets('page Téléchargements, hors ligne', (tester) async {
-    await start(tester, mixed, blocked: Blocked.offline);
+    await start(tester, mixed, role: 'CHORISTE', blocked: Blocked.offline);
     expect(find.text('Tu n’es plus connecté.'), findsNothing);
     await tap(tester, find.text('Bibliothèque'));
     // Une coupure d'un instant ne dit rien.
@@ -258,7 +262,13 @@ void main() {
     testWidgets('$name : rien ne déborde', (tester) async {
       tester.platformDispatcher.textScaleFactorTestValue = scale;
       addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
-      await start(tester, mixed, blocked: Blocked.offline, size: size);
+      await start(
+        tester,
+        mixed,
+        role: 'CHORISTE',
+        blocked: Blocked.offline,
+        size: size,
+      );
       device.changes.add(Network.none);
       await tester.pumpAndSettle();
       await tap(tester, find.text('Bibliothèque'));

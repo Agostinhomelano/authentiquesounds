@@ -202,6 +202,12 @@ class Resource {
 
   String get voice => part.code;
 
+  /// Le même contenu, avec les mêmes fichiers : ils ont pu être remplacés.
+  bool sameAs(Resource other) =>
+      id == other.id &&
+      files.length == other.files.length &&
+      files.indexed.every((f) => f.$2.sha256 == other.files[f.$1].sha256);
+
   /// « Soprano », « Partition » ou « Partition Soprano ».
   String get name => kind != 'SCORE'
       ? part.name

@@ -89,6 +89,40 @@ class Report(SyncedModel):
         return f"{self.resource} : {self.reason}"
 
 
+class Removal(SyncedModel):
+    """Un chant, ou un seul contenu, mis à la corbeille. Rien n'est effacé."""
+
+    work = models.ForeignKey(Work, models.PROTECT, related_name="removals")
+    resource = models.ForeignKey(
+        Resource, models.PROTECT, null=True, related_name="removals", help_text="Vide : tout."
+    )
+    statuses = models.JSONField("statuts d'avant", help_text="Par contenu retiré.")
+    removed_by = models.ForeignKey(settings.AUTH_USER_MODEL, models.PROTECT, related_name="+")
+    restored_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, models.PROTECT, null=True, related_name="+"
+    )
+    restored_at = models.DateTimeField(null=True)
+
+    class Meta:
+        verbose_name = "retrait"
+        ordering = ["-created_at", "-id"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["work"],
+                condition=models.Q(resource=None, restored_at=None),
+                name="removal_work_once",
+            ),
+            models.UniqueConstraint(
+                fields=["resource"],
+                condition=models.Q(restored_at=None),
+                name="removal_resource_once",
+            ),
+        ]
+
+    def __str__(self):
+        return f"{self.resource or self.work}"
+
+
 class LyricsCopy(SyncedModel):
     """Les paroles d'un membre, pour lui seul : corrigées, ou ajoutées si le chant n'en a pas."""
 

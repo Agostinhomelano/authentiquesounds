@@ -5,8 +5,10 @@ import 'package:material_ui/material_ui.dart';
 import '../../app.dart';
 import '../../core/theme.dart';
 import '../../core/widgets.dart';
+import '../admin/todo.dart';
 import '../auth/session.dart';
 import '../lists/lists_pages.dart';
+import '../people/leader_requests.dart';
 import '../profile/more_menu.dart';
 import '../update/update_panel.dart';
 import 'repository.dart';
@@ -35,14 +37,16 @@ class HomePage extends ConsumerWidget {
         const SizedBox(height: 8),
         Row(
           children: [
-            Expanded(
-              child: Text(
-                member == null ? 'Bienvenue' : 'Bonjour ${member.firstName}',
-                style: body(15, 500, AppColors.textOnWood),
-              ),
-            ),
+            const AppLogo(44),
+            const SizedBox(width: 12),
+            Expanded(child: Text('Authentic Sounds', style: title(22))),
             const MoreMenu(),
           ],
+        ),
+        const SizedBox(height: 18),
+        Text(
+          member == null ? 'Bienvenue' : 'Bonjour ${member.firstName}',
+          style: body(15, 500, AppColors.textOnWood),
         ),
         const SizedBox(height: 2),
         Text('Que chantons-nous ?', style: title(30)),
@@ -80,6 +84,8 @@ class HomePage extends ConsumerWidget {
         ),
         const SizedBox(height: 24),
         const UpdatePanel(),
+        const RequestsNotice(),
+        const TodoNotice(),
         const HomeLists(),
         if (member == null) ...[
           Panel(
@@ -148,6 +154,9 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
   Widget build(BuildContext context) {
     final categories = ref.watch(categoriesProvider).value ?? const [];
     final lists = _choice == _playlists || _choice == _events;
+    final publisher = ref.watch(
+      sessionProvider.select((s) => s.member?.canPublish ?? false),
+    );
     final query = (
       search: '',
       kind: null,
@@ -164,11 +173,19 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
           const SizedBox(height: 20),
           TabHeader(
             'Bibliothèque',
-            action: RoundButton(
-              'dl',
-              'Téléchargements',
-              () => openPage(context, '/downloads'),
-            ),
+            action: publisher
+                ? RoundButton(
+                    'plus',
+                    'Ajouter un chant',
+                    () => openPage(context, '/publish'),
+                    background: AppColors.amber,
+                    color: AppColors.ebony,
+                  )
+                : RoundButton(
+                    'dl',
+                    'Téléchargements',
+                    () => openPage(context, '/downloads'),
+                  ),
           ),
           const SizedBox(height: 18),
           ChoiceStrip([

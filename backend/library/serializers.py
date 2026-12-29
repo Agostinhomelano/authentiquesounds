@@ -73,6 +73,8 @@ class ResourceSerializer(serializers.ModelSerializer):
         # Jamais l'e-mail ni le téléphone.
         return {
             "name": str(resource.contributor),
+            # L'adresse seulement : elle ne répond qu'aux membres connectés.
+            "photo": resource.contributor.photo_url,
             "ministry": resource.ministry.label if resource.ministry else None,
             "community": resource.community.name if resource.community else None,
             "district": resource.district.name if resource.district else None,
