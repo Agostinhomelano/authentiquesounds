@@ -41,7 +41,7 @@ class _PasswordPageState extends ConsumerState<PasswordPage> with FormSending {
           .changePassword(_current.text, _password.text);
       if (!mounted) return;
       showMessage(context, 'Mot de passe changé.');
-      goBack(context, '/profile');
+      goBack(context, '/settings');
     });
   }
 
@@ -57,7 +57,7 @@ class _PasswordPageState extends ConsumerState<PasswordPage> with FormSending {
       children: [
         BackHeader(
           'Mon mot de passe',
-          onBack: () => goBack(context, '/profile'),
+          onBack: () => goBack(context, '/settings'),
         ),
         const SizedBox(height: 22),
         if (error != null) ...[
@@ -94,7 +94,7 @@ class _PasswordPageState extends ConsumerState<PasswordPage> with FormSending {
           onSubmitted: _save,
         ),
         const SizedBox(height: 18),
-        const InfoPanel('Tes autres appareils seront déconnectés.'),
+        const InfoPanel('Tu seras déconnecté de tes autres appareils.'),
       ],
     );
   }

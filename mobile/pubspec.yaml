@@ -1,7 +1,7 @@
 name: authentic_sounds
 description: "Les chants de l'Église Nouvelle Apostolat Authentique."
 publish_to: 'none'
-version: 0.2.0+2
+version: 0.3.0+3
 
 environment:
   sdk: ^3.14.4

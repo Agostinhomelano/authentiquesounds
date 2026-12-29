@@ -50,7 +50,7 @@ class _SignupPageState extends ConsumerState<SignupPage>
       children: [
         BackHeader(
           'Créer mon compte',
-          subtitle: 'Tu rejoins Authentic Sounds comme choriste.',
+          subtitle: 'Rejoins les choristes d’Authentic Sounds.',
           onBack: () => goBack(context, '/intro'),
         ),
         const SizedBox(height: 22),
@@ -74,7 +74,7 @@ class _SignupPageState extends ConsumerState<SignupPage>
           icon: 'mail',
           keyboard: TextInputType.emailAddress,
           autofill: AutofillHints.email,
-          hint: 'Un code gratuit y sera envoyé pour confirmer le compte.',
+          hint: 'Tu y recevras un code de confirmation.',
         ),
         gap,
         phoneField(),
@@ -96,12 +96,6 @@ class _SignupPageState extends ConsumerState<SignupPage>
           placeholder: 'Écris-le une deuxième fois',
           autofill: AutofillHints.newPassword,
           onSubmitted: _send,
-        ),
-        const SizedBox(height: 18),
-        Text(
-          'Le rôle de dirigeant est attribué par un administrateur.',
-          textAlign: TextAlign.center,
-          style: body(13, 400, AppColors.textSoft),
         ),
       ],
     );

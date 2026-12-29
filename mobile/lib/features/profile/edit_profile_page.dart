@@ -73,7 +73,7 @@ class _EditProfilePageState extends ConsumerState<EditProfilePage>
       if (!mounted) return;
       showMessage(
         context,
-        changes.isEmpty ? 'Rien à changer.' : 'Compte mis à jour.',
+        changes.isEmpty ? 'Aucune modification.' : 'Compte mis à jour.',
       );
       goBack(context, '/profile');
     });
@@ -104,10 +104,7 @@ class _EditProfilePageState extends ConsumerState<EditProfilePage>
         gap,
         ...churchFields(),
         const SizedBox(height: 18),
-        const InfoPanel(
-          'L’adresse e-mail et le rôle ne se changent pas ici. '
-          'Le rôle est attribué par un administrateur.',
-        ),
+        const InfoPanel('L’adresse e-mail et le rôle ne sont pas modifiables.'),
       ],
     );
   }

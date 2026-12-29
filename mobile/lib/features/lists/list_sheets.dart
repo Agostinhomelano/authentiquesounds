@@ -43,7 +43,7 @@ Future<SongList?> openListForm(
 /// Range un chant dans ses listes. Il faut un compte.
 void addToList(BuildContext context, WidgetRef ref, Work work) {
   if (ref.read(sessionProvider).member == null) {
-    showMessage(context, 'Connecte-toi pour faire des listes.');
+    showMessage(context, 'Connecte-toi pour créer des playlists.');
     openPage(context, '/login');
     return;
   }
@@ -82,8 +82,7 @@ class _ChooseLists extends ConsumerWidget {
                   : const Center(child: CircularProgressIndicator())
             else if (mine.isEmpty)
               Text(
-                'Tu n’as pas encore de liste. Crée la première : ce chant y '
-                'sera déjà.',
+                'Aucune liste pour le moment.',
                 style: body(15, 400, AppColors.textSoft),
               )
             else
@@ -130,7 +129,7 @@ class _ChooseLists extends ConsumerWidget {
                       Text(list.title, style: body(15.5, 600)),
                       Text(
                         [
-                          list.isActivity ? 'Activité' : 'Playlist',
+                          list.isActivity ? 'Événement' : 'Playlist',
                           ?list.day,
                         ].join(' · '),
                         style: body(13, 400, AppColors.textSoft),
@@ -173,16 +172,10 @@ class SongMark extends StatelessWidget {
   );
 }
 
-/// « 3/1/2027 » devient « 2027-01-03 ». Rien si ce jour n'existe pas.
-String? parseDay(String text) {
-  final parts = RegExp(r'^(\d{1,2})[/. -](\d{1,2})[/. -](\d{4})$')
-      .firstMatch(text.trim());
-  if (parts == null) return null;
-  final [day, month, year] = [for (var i = 1; i < 4; i++) int.parse(parts[i]!)];
-  final date = DateTime(year, month, day);
-  if (date.month != month || date.day != day || year < 2000) return null;
-  return '$year-${'$month'.padLeft(2, '0')}-${'$day'.padLeft(2, '0')}';
-}
+/// Le jour tel que le serveur l'attend : « 2027-01-03 ».
+String dayCode(DateTime day) =>
+    '${day.year}-${'${day.month}'.padLeft(2, '0')}-'
+    '${'${day.day}'.padLeft(2, '0')}';
 
 class _ListForm extends ConsumerStatefulWidget {
   const _ListForm(this.list, this.activity, this.work);
@@ -197,34 +190,20 @@ class _ListForm extends ConsumerStatefulWidget {
 
 class _ListFormState extends ConsumerState<_ListForm> with FormSending {
   late final _name = TextEditingController(text: widget.list?.title);
-  late final _date = TextEditingController(
-    text: switch (widget.list?.date) {
-      null => '',
-      final d =>
-        '${'${d.day}'.padLeft(2, '0')}/${'${d.month}'.padLeft(2, '0')}/'
-            '${d.year}',
-    },
-  );
+  late var _date = widget.list?.date;
   late var _activity = widget.list?.isActivity ?? widget.activity;
   late var _shared = widget.list?.shared ?? false;
 
   @override
   void dispose() {
     _name.dispose();
-    _date.dispose();
     super.dispose();
   }
 
   void _save(bool canShare) {
     final name = _name.text.trim();
-    final day = _date.text.trim();
-    final date = parseDay(day);
-    if (name.isEmpty || _activity && day.isNotEmpty && date == null) {
-      refuse({
-        if (name.isEmpty) 'title': 'À remplir.',
-        if (_activity && day.isNotEmpty && date == null)
-          'date': 'Date invalide. Exemple : 03/01/2027.',
-      });
+    if (name.isEmpty) {
+      refuse({'title': 'À remplir.'});
       return;
     }
     submit(() async {
@@ -232,7 +211,10 @@ class _ListFormState extends ConsumerState<_ListForm> with FormSending {
       final list = widget.list;
       final json = {
         'title': name,
-        if (_activity) ...{'date': date, if (canShare) 'is_shared': _shared},
+        if (_activity) ...{
+          'date': _date == null ? null : dayCode(_date!),
+          if (canShare) 'is_shared': _shared,
+        },
       };
       SongList? made;
       if (list == null) {
@@ -255,7 +237,7 @@ class _ListFormState extends ConsumerState<_ListForm> with FormSending {
         backgroundColor: AppColors.surface,
         title: Text('Supprimer « ${list.title} » ?', style: title(21)),
         content: Text(
-          'Les chants restent dans la bibliothèque.',
+          'Les chants resteront dans la bibliothèque.',
           style: body(14.5, 400, AppColors.textSoft),
         ),
         actions: [
@@ -301,7 +283,7 @@ class _ListFormState extends ConsumerState<_ListForm> with FormSending {
                   () => setState(() => _activity = false),
                 ),
                 ChoiceButton(
-                  'Une activité',
+                  'Un événement',
                   _activity,
                   () => setState(() => _activity = true),
                 ),
@@ -310,8 +292,7 @@ class _ListFormState extends ConsumerState<_ListForm> with FormSending {
               Text(
                 _activity
                     ? 'Les chants d’un concert, d’une répétition ou d’un culte.'
-                    : 'Les chants que tu écoutes ou que tu prépares. Toi seul '
-                          'la vois.',
+                    : 'Les chants que tu écoutes ou que tu prépares.',
                 style: body(13.5, 400, AppColors.textSoft),
               ),
               const SizedBox(height: 14),
@@ -330,13 +311,12 @@ class _ListFormState extends ConsumerState<_ListForm> with FormSending {
             ),
             if (_activity) ...[
               const SizedBox(height: 14),
-              AppField(
+              DateField(
                 'Date (facultative)',
-                _date,
-                placeholder: '03/01/2027',
-                keyboard: TextInputType.datetime,
+                value: _date,
+                textOf: writeDay,
                 error: fieldError('date'),
-                onSubmitted: () => _save(canShare),
+                onChanged: (day) => setState(() => _date = day),
               ),
               if (canShare) ...[
                 const SizedBox(height: 14),
@@ -348,11 +328,11 @@ class _ListFormState extends ConsumerState<_ListForm> with FormSending {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(
-                              'Montrer à tous les membres',
+                              'Partager avec tous les membres',
                               style: body(15.5, 600),
                             ),
                             Text(
-                              'Toi seul peux la modifier.',
+                              'Visible par tous, modifiable par toi.',
                               style: body(13, 400, AppColors.textSoft),
                             ),
                           ],

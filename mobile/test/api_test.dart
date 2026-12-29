@@ -81,7 +81,10 @@ void main() {
       (conflict.code, conflict.message),
       ('similar_found', 'Existe déjà.'),
     );
-    expect(ApiException.from(500, '<html>').message, contains('problème'));
+    expect(
+      ApiException.from(500, '<html>').message,
+      contains('Une erreur est survenue'),
+    );
     expect(ApiException.from(400, '["Trop tard."]').message, 'Trop tard.');
   });
 }

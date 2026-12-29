@@ -410,6 +410,85 @@ class SelectField<T> extends StatelessWidget {
   }
 }
 
+/// Une date, choisie dans le calendrier du téléphone. Rien à taper.
+class DateField extends StatelessWidget {
+  const DateField(
+    this.label, {
+    super.key,
+    required this.value,
+    required this.textOf,
+    required this.onChanged,
+    this.error,
+  });
+
+  final String label;
+  final DateTime? value;
+  final String Function(DateTime) textOf;
+
+  /// Reçoit le jour choisi, ou rien quand on l'efface.
+  final ValueChanged<DateTime?> onChanged;
+  final String? error;
+
+  Future<void> _open(BuildContext context) async {
+    FocusScope.of(context).unfocus();
+    final today = DateUtils.dateOnly(DateTime.now());
+    final start = DateTime(today.year - 1);
+    final day = await showDatePicker(
+      context: context,
+      initialDate: value ?? today,
+      firstDate: value != null && value!.isBefore(start) ? value! : start,
+      lastDate: DateTime(today.year + 5, 12, 31),
+      initialEntryMode: DatePickerEntryMode.calendarOnly,
+      helpText: 'Choisis le jour',
+      confirmText: 'Choisir',
+      cancelText: 'Annuler',
+    );
+    if (day != null) onChanged(day);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final text = value == null ? null : textOf(value!);
+    return _FieldFrame(
+      label: label,
+      icon: 'calendar',
+      error: error,
+      trailing: value == null
+          ? null
+          : RoundButton(
+              'x',
+              'Effacer la date',
+              () => onChanged(null),
+              color: AppColors.textSoft,
+              iconSize: 18,
+            ),
+      child: Semantics(
+        button: true,
+        label: label,
+        value: text,
+        excludeSemantics: true,
+        onTap: () => _open(context),
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: () => _open(context),
+          child: Container(
+            constraints: const BoxConstraints(minHeight: 48),
+            alignment: Alignment.centerLeft,
+            child: Text(
+              text ?? 'Choisir un jour',
+              style: body(
+                16,
+                400,
+                text != null ? AppColors.text : AppColors.textSoft,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class ChoiceButton extends StatelessWidget {
   const ChoiceButton(this.label, this.selected, this.onTap, {super.key});
 

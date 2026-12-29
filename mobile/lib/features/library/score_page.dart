@@ -1,7 +1,9 @@
 import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
+import 'dart:ui' as ui;
 
+import 'package:flutter/services.dart' show PlatformException;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
@@ -9,8 +11,11 @@ import 'package:material_ui/material_ui.dart';
 import '../../app.dart';
 import '../../core/api.dart';
 import '../../core/device.dart';
+import '../../core/fetch.dart';
 import '../../core/theme.dart';
 import '../../core/widgets.dart';
+import '../auth/session.dart';
+import '../downloads/download_widgets.dart';
 import '../downloads/downloads.dart';
 import 'models.dart';
 import 'repository.dart';
@@ -25,7 +30,7 @@ final _sheetsProvider = FutureProvider.autoDispose
       final device = ref.watch(deviceProvider);
       if (!device.canStore) {
         throw const ApiException(
-          'Les partitions se lisent dans l’application Android.',
+          'Ouvre les partitions depuis l’application Android.',
           status: 0,
         );
       }
@@ -38,7 +43,7 @@ final _sheetsProvider = FutureProvider.autoDispose
       ].firstOrNull;
       if (score == null) {
         throw const ApiException(
-          'Cette partition n’est plus publiée.',
+          'Cette partition n’est plus disponible.',
           status: 404,
         );
       }
@@ -60,16 +65,22 @@ Future<bool> _isPdf(File file) async {
   return String.fromCharCodes(start).contains('%PDF-');
 }
 
-/// Dans le dossier que le téléphone vide tout seul quand il manque de place.
+Future<(String, String)> _pictureKind(File file) async {
+  final start = await file.openRead(0, 4).expand((bytes) => bytes).toList();
+  return start.isNotEmpty && start.first == 0x89
+      ? ('png', 'image/png')
+      : ('jpg', 'image/jpeg');
+}
+
 Future<File> _fetch(ApiClient api, ResourceFile sheet) async {
-  final file = File('${Directory.systemTemp.path}/partition-${sheet.sha256}');
+  final file = viewedFile(sheet.sha256);
   if (await file.exists() && await file.length() == sheet.size) return file;
   final draft = File('${file.path}.${DateTime.now().microsecondsSinceEpoch}');
   final response = await api.open(sheet.url, const {});
   if (response.statusCode != 200) {
     await response.stream.listen(null).cancel();
     throw ApiException(
-      'La partition n’a pas pu être ouverte.',
+      'Impossible d’ouvrir la partition. Réessaie.',
       status: response.statusCode,
     );
   }
@@ -90,15 +101,27 @@ Future<File> _fetch(ApiClient api, ResourceFile sheet) async {
   }
 }
 
+/// Une page dessinée, et sa hauteur pour une largeur de 1.
+typedef _Picture = ({Uint8List bytes, double ratio});
+
 final _pictureProvider = FutureProvider.autoDispose
-    .family<Uint8List, ({_Sheet sheet, int width})>((ref, page) {
+    .family<_Picture, ({_Sheet sheet, int width})>((ref, page) async {
       final (:file, :pdfPage) = page.sheet;
-      return pdfPage == null
-          ? file.readAsBytes()
-          : ref.read(deviceProvider).pdfPicture(file.path, pdfPage, page.width);
+      final bytes = pdfPage == null
+          ? await file.readAsBytes()
+          : await ref
+                .read(deviceProvider)
+                .pdfPicture(file.path, pdfPage, page.width);
+      final buffer = await ui.ImmutableBuffer.fromUint8List(bytes);
+      final info = await ui.ImageDescriptor.encoded(buffer);
+      final ratio = info.height / info.width;
+      info.dispose();
+      buffer.dispose();
+      return (bytes: bytes, ratio: ratio);
     });
 
-/// Lecteur de partitions : une page à la fois, qu'on agrandit avec deux doigts.
+/// Lecteur de partitions : les pages se suivent et défilent sous le doigt.
+/// Deux doigts, ou deux touches rapides, agrandissent.
 class ScorePage extends ConsumerStatefulWidget {
   const ScorePage(this.songId, this.resourceId, {super.key});
 
@@ -110,28 +133,135 @@ class ScorePage extends ConsumerStatefulWidget {
 }
 
 class _ScorePageState extends ConsumerState<ScorePage> {
-  final _pages = PageController();
+  static const _gap = 10.0;
+  static const _maxZoom = 4.0;
+
+  final _down = ScrollController();
+  final _across = ScrollController();
+
+  /// Hauteur de chaque page dessinée. Les autres : une feuille A4.
+  final _ratios = <int, double>{};
+  final _fingers = <int, Offset>{};
+  double _zoom = 1;
   int _page = 0;
-  bool _zoomed = false;
+  bool _saving = false;
 
   @override
   void dispose() {
-    _pages.dispose();
+    _down.dispose();
+    _across.dispose();
     super.dispose();
   }
 
-  void _turn(int by) => _pages.animateToPage(
-    _page + by,
-    duration: const Duration(milliseconds: 220),
-    curve: Curves.easeOut,
-  );
+  double _height(int page, double width) =>
+      width * (_ratios[page] ?? 1.414) + _gap;
+
+  /// La page au milieu de l'écran.
+  void _follow(int count, Size view) {
+    // Le zoom du moment : l'écran n'est pas encore redessiné quand on agrandit.
+    final width = view.width * _zoom;
+    var left = _down.offset + _down.position.viewportDimension / 2;
+    var page = 0;
+    while (page < count - 1 && left > _height(page, width)) {
+      left -= _height(page, width);
+      page++;
+    }
+    if (page != _page) setState(() => _page = page);
+  }
+
+  /// Agrandit autour du point touché, qui reste sous le doigt.
+  void _zoomTo(double zoom, Offset point, Size view) {
+    zoom = zoom.clamp(1, _maxZoom);
+    if (zoom == _zoom) return;
+    final change = zoom / _zoom;
+    final across = (_across.offset + point.dx) * change - point.dx;
+    final down = (_down.offset + point.dy) * change - point.dy;
+    setState(() => _zoom = zoom);
+    _across.jumpTo(across.clamp(0, view.width * (zoom - 1)));
+    _down.jumpTo(down < 0 ? 0 : down);
+  }
+
+  void _move(PointerMoveEvent event, Size view) {
+    if (!_fingers.containsKey(event.pointer)) return;
+    if (_fingers.length != 2) {
+      _fingers[event.pointer] = event.localPosition;
+      return;
+    }
+    double spread() {
+      final [a, b] = _fingers.values.toList();
+      return (a - b).distance;
+    }
+
+    final before = spread();
+    _fingers[event.pointer] = event.localPosition;
+    final after = spread();
+    if (before < 1) return;
+    final [a, b] = _fingers.values.toList();
+    _zoomTo(_zoom * after / before, (a + b) / 2, view);
+  }
+
+  void _lift(PointerEvent event) {
+    if (_fingers.length == 2) setState(() => _fingers.remove(event.pointer));
+    _fingers.remove(event.pointer);
+  }
+
+  /// Le fichier sort de l'application : un compte est nécessaire, comme pour
+  /// tout téléchargement.
+  Future<void> _save(String title, Resource? score, List<_Sheet> sheets) async {
+    if (ref.read(sessionProvider).member == null) {
+      showMessage(context, 'Connecte-toi pour télécharger.');
+      openPage(context, '/login');
+      return;
+    }
+    setState(() => _saving = true);
+    // Gardée aussi dans l'application, pour l'ouvrir sans Internet.
+    String? refused;
+    if (score != null && ref.read(downloadsProvider).of(score.id).isEmpty) {
+      try {
+        await ref.read(downloadsProvider.notifier).add(widget.songId, [score]);
+      } on DownloadRefused catch (error) {
+        refused = error.message;
+      }
+      if (!mounted) return;
+    }
+    final files = {for (final sheet in sheets) sheet.file.path: sheet};
+    // Un nom de fichier n'accepte pas tous les signes.
+    final name = title.replaceAll(RegExp(r'[\\/:*?"<>|\x00-\x1f]'), ' ').trim();
+    var message = 'Partition enregistrée dans tes Téléchargements.';
+    try {
+      final device = ref.read(deviceProvider);
+      var number = 0;
+      for (final MapEntry(key: path, value: sheet) in files.entries) {
+        number++;
+        final (extension, mime) = sheet.pdfPage != null
+            ? ('pdf', 'application/pdf')
+            : await _pictureKind(sheet.file);
+        final page = files.length > 1 ? ' $number' : '';
+        if (!await device.save(
+          path,
+          '$name - partition$page.$extension',
+          mime,
+        )) {
+          message = 'Choisis où enregistrer la partition.';
+        }
+      }
+    } on PlatformException {
+      message = 'Impossible d’enregistrer la partition. Réessaie.';
+    }
+    if (!mounted) return;
+    setState(() => _saving = false);
+    showMessage(context, [message, ?refused].join(' '));
+  }
 
   @override
   Widget build(BuildContext context) {
     final id = (work: widget.songId, resource: widget.resourceId);
     final sheets = ref.watch(_sheetsProvider(id));
     final work = ref.watch(workProvider(widget.songId)).value;
-    final count = sheets.value?.length ?? 0;
+    final score = work?.versions
+        .expand((version) => version.resources)
+        .where((resource) => resource.id == widget.resourceId)
+        .firstOrNull;
     return Scaffold(
       body: SafeArea(
         child: Column(
@@ -143,25 +273,15 @@ class _ScorePageState extends ConsumerState<ScorePage> {
                 onBack: () => goBack(context, '/song/${widget.songId}'),
               ),
             ),
+            if (sheets.value case final value?)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 6, 20, 10),
+                child: _status(work?.title ?? 'Chant', score, value),
+              ),
             Expanded(
               child: switch (sheets) {
-                AsyncValue(:final value?) => PageView.builder(
-                  controller: _pages,
-                  // Agrandie, la page se déplace sous le doigt sans tourner.
-                  physics: _zoomed
-                      ? const NeverScrollableScrollPhysics()
-                      : const PageScrollPhysics(),
-                  onPageChanged: (page) => setState(() {
-                    _page = page;
-                    _zoomed = false;
-                  }),
-                  itemCount: value.length,
-                  itemBuilder: (_, index) => _SheetView(
-                    value[index],
-                    index,
-                    (zoomed) => setState(() => _zoomed = zoomed),
-                    key: ValueKey(index),
-                  ),
+                AsyncValue(:final value?) => LayoutBuilder(
+                  builder: (_, box) => _reader(value, box.biggest),
                 ),
                 AsyncValue(isLoading: false, :final error?) =>
                   SingleChildScrollView(
@@ -169,92 +289,206 @@ class _ScorePageState extends ConsumerState<ScorePage> {
                     child: ErrorPanel(
                       error is ApiException
                           ? error.message
-                          : 'Cette partition est illisible.',
+                          : 'Impossible d’afficher cette partition.',
                       onRetry: () => ref.invalidate(_sheetsProvider(id)),
                     ),
                   ),
                 _ => const Center(child: CircularProgressIndicator()),
               },
             ),
-            if (count > 1)
-              Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  RoundButton(
-                    'left',
-                    'Page précédente',
-                    _page == 0 ? null : () => _turn(-1),
-                  ),
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 14),
-                    child: Text(
-                      'Page ${_page + 1} sur $count',
-                      style: body(14, 600),
-                    ),
-                  ),
-                  RoundButton(
-                    'right',
-                    'Page suivante',
-                    _page == count - 1 ? null : () => _turn(1),
-                  ),
-                ],
-              ),
           ],
         ),
       ),
     );
   }
+
+  /// Dit clairement si la partition est téléchargée.
+  Widget _status(String title, Resource? score, List<_Sheet> sheets) {
+    final kept = watchKept(ref, {widget.resourceId}) == Kept.all;
+    final asked = [...ref.watch(downloadsProvider).of(widget.resourceId)];
+    final member = ref.watch(sessionProvider.select((s) => s.member != null));
+    void save() => _save(title, score, sheets);
+    if (kept) {
+      return Container(
+        padding: const EdgeInsets.fromLTRB(14, 4, 6, 4),
+        decoration: BoxDecoration(
+          color: AppColors.kept,
+          borderRadius: BorderRadius.circular(14),
+        ),
+        child: Row(
+          children: [
+            const AppIcon('check', size: 20, color: AppColors.ebony),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text('Téléchargée', style: body(15, 700, AppColors.ebony)),
+            ),
+            TextButton(
+              onPressed: _saving ? null : save,
+              child: Text(
+                sheets.any((sheet) => sheet.pdfPage != null)
+                    ? 'Enregistrer le PDF'
+                    : 'Enregistrer',
+                style: body(14, 700, AppColors.ebony),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+    if (member && asked.isNotEmpty) {
+      return TransferLine(
+        Transfer(asked, ref.watch(downloadsProvider).blocked),
+      );
+    }
+    return AppButton(
+      'Télécharger la partition',
+      icon: 'dl',
+      busy: _saving,
+      onPressed: save,
+    );
+  }
+
+  Widget _reader(List<_Sheet> sheets, Size view) {
+    final width = view.width * _zoom;
+    // À deux doigts, on agrandit : la page ne défile pas en même temps.
+    final physics = _fingers.length > 1
+        ? const NeverScrollableScrollPhysics()
+        : const ClampingScrollPhysics();
+    return Stack(
+      children: [
+        Listener(
+          onPointerDown: (event) {
+            _fingers[event.pointer] = event.localPosition;
+            if (_fingers.length == 2) setState(() {});
+          },
+          onPointerMove: (event) => _move(event, view),
+          onPointerUp: _lift,
+          onPointerCancel: _lift,
+          child: GestureDetector(
+            onDoubleTapDown: (tap) =>
+                _zoomTo(_zoom > 1.05 ? 1 : 2, tap.localPosition, view),
+            onDoubleTap: () {},
+            child: NotificationListener<ScrollUpdateNotification>(
+              onNotification: (moved) {
+                if (moved.metrics.axis == Axis.vertical) {
+                  _follow(sheets.length, view);
+                }
+                return false;
+              },
+              child: Scrollbar(
+                controller: _down,
+                interactive: true,
+                notificationPredicate: (moved) =>
+                    moved.metrics.axis == Axis.vertical,
+                child: SingleChildScrollView(
+                  controller: _across,
+                  scrollDirection: Axis.horizontal,
+                  physics: physics,
+                  child: SizedBox(
+                    width: width,
+                    height: view.height,
+                    child: ListView.builder(
+                      controller: _down,
+                      physics: physics,
+                      itemCount: sheets.length,
+                      itemExtentBuilder: (index, _) =>
+                          index < sheets.length ? _height(index, width) : null,
+                      itemBuilder: (_, index) => Padding(
+                        padding: const EdgeInsets.only(bottom: _gap),
+                        child: _SheetView(
+                          sheets[index],
+                          index,
+                          sharp: _zoom > 1.2,
+                          onRatio: (ratio) {
+                            if (_ratios[index] != ratio) {
+                              setState(() => _ratios[index] = ratio);
+                            }
+                          },
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+        if (sheets.length > 1)
+          Positioned(
+            left: 0,
+            right: 0,
+            bottom: 12,
+            child: IgnorePointer(
+              child: Center(
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 5,
+                  ),
+                  decoration: BoxDecoration(
+                    color: AppColors.ebony.withValues(alpha: .8),
+                    borderRadius: BorderRadius.circular(20),
+                  ),
+                  child: Text(
+                    '${_page + 1} / ${sheets.length}',
+                    semanticsLabel: 'Page ${_page + 1} sur ${sheets.length}',
+                    style: body(13, 600),
+                  ),
+                ),
+              ),
+            ),
+          ),
+      ],
+    );
+  }
 }
 
-class _SheetView extends ConsumerStatefulWidget {
-  const _SheetView(this.sheet, this.index, this.onZoom, {super.key});
+class _SheetView extends ConsumerWidget {
+  const _SheetView(
+    this.sheet,
+    this.index, {
+    required this.sharp,
+    required this.onRatio,
+  });
 
   final _Sheet sheet;
   final int index;
-  final ValueChanged<bool> onZoom;
+
+  /// Agrandie : l'image entière. Sinon la largeur de l'écran suffit, et
+  /// ménage la mémoire du téléphone.
+  final bool sharp;
+  final ValueChanged<double> onRatio;
 
   @override
-  ConsumerState<_SheetView> createState() => _SheetViewState();
-}
-
-class _SheetViewState extends ConsumerState<_SheetView> {
-  final _zoom = TransformationController();
-
-  @override
-  void dispose() {
-    _zoom.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final media = MediaQuery.of(context);
+    final screen = (media.size.width * media.devicePixelRatio).round();
     // Deux fois l'écran : la page reste nette quand on l'agrandit.
     final width = (media.size.shortestSide * media.devicePixelRatio * 2)
         .round()
         .clamp(1000, 2400);
-    final picture = ref.watch(
-      _pictureProvider((sheet: widget.sheet, width: width)),
-    );
+    final page = _pictureProvider((sheet: sheet, width: width));
+    ref.listen(page, (_, now) {
+      if (now.value case final picture?) onRatio(picture.ratio);
+    });
+    final picture = ref.watch(page);
     if (picture.hasError) {
-      return const Center(child: Text('Cette page est illisible.'));
+      return const Center(child: Text('Impossible d’afficher cette page.'));
     }
-    final bytes = picture.value;
-    if (bytes == null) return const Center(child: CircularProgressIndicator());
-    return InteractiveViewer(
-      transformationController: _zoom,
-      maxScale: 5,
-      onInteractionEnd: (_) =>
-          widget.onZoom(_zoom.value.getMaxScaleOnAxis() > 1.01),
-      child: Center(
-        child: Image.memory(
-          bytes,
-          cacheWidth: width,
+    return ColoredBox(
+      color: Colors.white,
+      child: switch (picture.value) {
+        final picture? => Image.memory(
+          picture.bytes,
+          fit: BoxFit.contain,
+          cacheWidth: sharp || screen > width ? width : screen,
           gaplessPlayback: true,
-          semanticLabel: 'Page ${widget.index + 1} de la partition',
-          errorBuilder: (_, _, _) => const Text('Cette page est illisible.'),
+          semanticLabel: 'Page ${index + 1} de la partition',
+          errorBuilder: (_, _, _) =>
+              const Center(child: Text('Impossible d’afficher cette page.')),
         ),
-      ),
+        null => const Center(child: CircularProgressIndicator()),
+      },
     );
   }
 }

@@ -53,8 +53,15 @@ class LockScreen extends BaseAudioHandler {
     }
     playbackState.add(
       PlaybackState(
-        controls: [_back, now.playing ? _pause : _play, _ahead, _close],
-        androidCompactActionIndices: const [0, 1, 2],
+        // Repliée, la notification montre les trois du milieu.
+        controls: [
+          _back,
+          _previous,
+          now.playing ? _pause : _play,
+          _next,
+          _ahead,
+        ],
+        androidCompactActionIndices: const [1, 2, 3],
         systemActions: const {MediaAction.seek},
         processingState: now.loading
             ? AudioProcessingState.loading
@@ -89,6 +96,16 @@ class LockScreen extends BaseAudioHandler {
     label: 'Reculer de 10 secondes',
     action: MediaAction.rewind,
   );
+  static const _previous = MediaControl(
+    androidIcon: 'drawable/audio_service_skip_previous',
+    label: 'Chant précédent',
+    action: MediaAction.skipToPrevious,
+  );
+  static const _next = MediaControl(
+    androidIcon: 'drawable/audio_service_skip_next',
+    label: 'Chant suivant',
+    action: MediaAction.skipToNext,
+  );
   static const _ahead = MediaControl(
     androidIcon: 'drawable/audio_service_fast_forward',
     label: 'Avancer de 10 secondes',
@@ -104,12 +121,6 @@ class LockScreen extends BaseAudioHandler {
     label: 'Pause',
     action: MediaAction.pause,
   );
-  static const _close = MediaControl(
-    androidIcon: 'drawable/audio_service_stop',
-    label: 'Arrêter',
-    action: MediaAction.stop,
-  );
-
   @override
   Future<void> play() async {
     if (_now?.playing == false) await _player?.toggle();
@@ -120,6 +131,10 @@ class LockScreen extends BaseAudioHandler {
     if (_now?.playing == true) await _player?.toggle();
   }
 
+  @override
+  Future<void> skipToNext() async => _player?.next();
+  @override
+  Future<void> skipToPrevious() async => _player?.previous();
   @override
   Future<void> stop() async => _player?.close();
   @override

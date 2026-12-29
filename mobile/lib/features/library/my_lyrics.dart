@@ -220,14 +220,10 @@ void addLyrics(
     song: work.title,
     text: '',
     translation: '',
-    note:
-        'Elles restent sur ton téléphone, même sans Internet. Les autres '
-        'membres ne les voient pas. L’administrateur les voit, et peut les '
-        'proposer à tous.',
     actions: [
       (
-        label: 'Enregistrer pour moi seul',
-        done: 'Tes paroles sont enregistrées.',
+        label: 'Enregistrer',
+        done: 'Paroles enregistrées.',
         save: (text, translation) => mine.save(version.id, text, translation),
       ),
     ],

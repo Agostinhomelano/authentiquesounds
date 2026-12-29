@@ -37,7 +37,7 @@ class PlayerPage extends ConsumerWidget {
         ),
         const SizedBox(height: 18),
         if (now == null)
-          const InfoPanel('Aucun chant dans le lecteur. Choisis-en un.')
+          const InfoPanel('Aucun chant en cours de lecture.')
         else
           ..._content(context, now, player),
       ],
@@ -63,7 +63,7 @@ class PlayerPage extends ConsumerWidget {
       ],
       if (now.failed) ...[
         ErrorPanel(
-          'Impossible de lire ce chant. Vérifie ton réseau.',
+          'Lecture impossible. Vérifie ta connexion et réessaie.',
           onRetry: player.retry,
         ),
         const SizedBox(height: 8),
@@ -71,12 +71,17 @@ class PlayerPage extends ConsumerWidget {
       _Progress(now, player.seek),
       const SizedBox(height: 10),
       Row(
-        mainAxisAlignment: MainAxisAlignment.center,
-        spacing: 26,
+        mainAxisAlignment: MainAxisAlignment.spaceEvenly,
         children: [
+          SkipButton('prev', 'Chant précédent', player.previous),
           _Jump('back10', 'Reculer de 10 secondes', player.back),
           PlayButton(now, player.toggle, size: 74),
           _Jump('ahead10', 'Avancer de 10 secondes', player.forward),
+          SkipButton(
+            'next',
+            'Chant suivant',
+            player.hasNext ? player.next : null,
+          ),
         ],
       ),
       const SizedBox(height: 22),
@@ -143,6 +148,26 @@ class PlayButton extends StatelessWidget {
           size: size,
           iconSize: size * .43,
         );
+}
+
+/// Passe d'un chant à l'autre. Pâle quand il n'y en a pas.
+class SkipButton extends StatelessWidget {
+  const SkipButton(this.icon, this.label, this.onPressed, {super.key});
+
+  final String icon;
+  final String label;
+  final VoidCallback? onPressed;
+
+  @override
+  Widget build(BuildContext context) => RoundButton(
+    icon,
+    label,
+    onPressed,
+    color: onPressed == null
+        ? AppColors.textSoft.withAlpha(90)
+        : AppColors.text,
+    iconSize: 26,
+  );
 }
 
 class _Jump extends StatelessWidget {

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -44,7 +46,7 @@ class Transfer {
       DownloadStatus.done => formatSize(size),
       DownloadStatus.failed =>
         items.map((item) => item.problem).nonNulls.firstOrNull ??
-            'Fichier incomplet, à reprendre',
+            'Téléchargement incomplet',
       DownloadStatus.paused => 'En pause · $amount',
       _ => '${blocked?.label ?? 'Téléchargement'} · $amount',
     };
@@ -131,7 +133,7 @@ Future<bool> confirmErase(BuildContext context, String question) async =>
         backgroundColor: AppColors.surface,
         title: Text(question, style: title(21)),
         content: Text(
-          'Pour le retrouver sans Internet, il faudra le télécharger à nouveau.',
+          'Tu pourras le télécharger à nouveau.',
           style: body(14.5, 400, AppColors.textSoft),
         ),
         actions: [
@@ -219,7 +221,7 @@ class _DownloadSheetState extends ConsumerState<_DownloadSheet> {
           shrinkWrap: true,
           padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
           children: [
-            Text('Garder sur le téléphone', style: title(22)),
+            Text('Télécharger', style: title(22)),
             const SizedBox(height: 4),
             Text(widget.work.title, style: body(14, 500, AppColors.textSoft)),
             const SizedBox(height: 12),
@@ -233,11 +235,10 @@ class _DownloadSheetState extends ConsumerState<_DownloadSheet> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      'Le téléchargement attend le Wi-Fi, pour ne pas utiliser '
-                      'ton forfait.',
+                      'Le téléchargement commencera en Wi-Fi.',
                       style: body(14),
                     ),
-                    LinkButton('Changer dans les paramètres', () {
+                    LinkButton('Modifier ce réglage', () {
                       Navigator.pop(context);
                       openPage(context, '/settings');
                     }),
@@ -413,9 +414,12 @@ class KeptBadge extends StatelessWidget {
 
 /// Le même signe en toutes lettres.
 class KeptLabel extends StatelessWidget {
-  const KeptLabel(this.kept, {super.key});
+  const KeptLabel(this.kept, {super.key, this.what});
 
   final Kept kept;
+
+  /// Ce qui est là, quand « Téléchargé » ne suffit pas à le dire.
+  final String? what;
 
   @override
   Widget build(BuildContext context) => Row(
@@ -429,7 +433,7 @@ class KeptLabel extends StatelessWidget {
       ),
       Flexible(
         child: Text(
-          kept == Kept.all ? 'Téléchargé' : 'En partie téléchargé',
+          what ?? (kept == Kept.all ? 'Téléchargé' : 'En partie téléchargé'),
           style: body(12.5, 700, AppColors.kept),
         ),
       ),
@@ -449,13 +453,14 @@ class SongDownloadButton extends ConsumerWidget {
     final ids = {for (final resource in version.downloadable) resource.id};
     if (ids.isEmpty) return const SizedBox.shrink();
     final kept = watchKept(ref, ids);
+    final member = ref.watch(sessionProvider.select((s) => s.member != null));
     final (:label, :icon) = ref.watch(
       downloadsProvider.select((queue) {
         final items = [
           for (final item in queue.items)
             if (ids.contains(item.resource)) item,
         ];
-        if (items.isEmpty || ref.watch(sessionProvider).member == null) {
+        if (items.isEmpty || !member) {
           return (label: 'Télécharger', icon: 'dl');
         }
         final transfer = Transfer(items, queue.blocked);
@@ -486,70 +491,37 @@ class SongDownloadButton extends ConsumerWidget {
   }
 }
 
-/// Ajoute la ligne « Hors ligne » en haut de la page quand le réseau manque.
-class WithOfflineLine extends ConsumerWidget {
-  const WithOfflineLine(this.child, {super.key});
+/// Prévient en quelques mots, une seule fois, quand Internet se coupe.
+class OfflineNotice extends ConsumerStatefulWidget {
+  const OfflineNotice(this.child, {super.key});
 
   final Widget child;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final offline = ref.watch(networkProvider).value == Network.none;
-    final member = ref.watch(sessionProvider.select((s) => s.member != null));
-    final kept = ref.watch(
-      downloadsProvider.select(
-        (queue) => {
-          for (final item in queue.items)
-            if (item.isDone) item.work,
-        }.length,
-      ),
-    );
-    // Même forme avec ou sans la ligne : la page garde son état.
-    return Column(
-      children: [
-        offline
-            ? Material(
-                color: const Color(0xFF5A2A0E),
-                child: SafeArea(
-                  bottom: false,
-                  child: Semantics(
-                    liveRegion: true,
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 20,
-                        vertical: 10,
-                      ),
-                      child: Row(
-                        children: [
-                          const AppIcon('off', size: 19, color: _pale),
-                          const SizedBox(width: 11),
-                          Expanded(
-                            child: Text(
-                              'Hors ligne. ${switch (member ? kept : 0) {
-                                0 => 'Les paroles restent disponibles.',
-                                1 => 'Ton chant téléchargé reste disponible.',
-                                final n => 'Tes $n chants téléchargés restent disponibles.',
-                              }}',
-                              style: body(13.5, 600, _pale),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-              )
-            : const SizedBox.shrink(),
-        Expanded(
-          child: MediaQuery.removePadding(
-            context: context,
-            removeTop: offline,
-            child: child,
-          ),
-        ),
-      ],
-    );
+  ConsumerState<OfflineNotice> createState() => _OfflineNoticeState();
+}
+
+class _OfflineNoticeState extends ConsumerState<OfflineNotice> {
+  Timer? _wait;
+
+  @override
+  void dispose() {
+    _wait?.cancel();
+    super.dispose();
   }
 
-  static const _pale = Color(0xFFFFD9A8);
+  @override
+  Widget build(BuildContext context) {
+    ref.listen(networkProvider, (before, now) {
+      if (before?.value == now.value) return;
+      _wait?.cancel();
+      if (now.value != Network.none) return;
+      // Passer du Wi-Fi aux données mobiles coupe un instant : on n'en dit rien.
+      _wait = Timer(
+        const Duration(seconds: 2),
+        () => showMessage(context, 'Tu n’es plus connecté.'),
+      );
+    });
+    return widget.child;
+  }
 }

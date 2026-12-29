@@ -154,7 +154,10 @@ void main() {
     await startApp(tester, fake, MemoryStore(visitor));
     await tapText(tester, 'Créer un compte');
     await tapText(tester, 'Recevoir mon code');
-    expect(find.text('Vérifie les champs signalés.'), findsOneWidget);
+    expect(
+      find.text('Certaines informations sont à corriger.'),
+      findsOneWidget,
+    );
 
     expect(find.text('Ministère'), findsNothing);
     await tapText(tester, 'Homme');
@@ -428,11 +431,14 @@ void main() {
       'member': jsonEncode(member()),
     });
     await startApp(tester, fake, store);
-    await tapText(tester, 'Profil');
+    await openMenu(tester, 'Mon profil');
     expect(find.text('Choriste'), findsOneWidget);
     expect(find.text('Mont Ngafula'), findsOneWidget);
+    await tester.tap(find.byTooltip('Retour'));
+    await tester.pumpAndSettle();
+    await openMenu(tester, 'Paramètres');
     await tapText(tester, 'Se déconnecter');
-    expect(find.text('Tu visites sans compte'), findsOneWidget);
+    expect(find.text('Bienvenue'), findsOneWidget);
     expect(fake.paths.last, 'POST auth/logout/');
     expect(store.values.keys, ['intro_seen']);
   });
@@ -443,7 +449,7 @@ void main() {
     tester.platformDispatcher.textScaleFactorTestValue = 1.6;
     addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
     await startApp(tester, server(), MemoryStore(visitor));
-    for (final tab in ['Bibliothèque', 'Recherche', 'Profil', 'Accueil']) {
+    for (final tab in ['Bibliothèque', 'Recherche', 'Playlists', 'Accueil']) {
       await tapText(tester, tab);
     }
     await tapText(tester, 'Grâce infinie');
@@ -469,7 +475,7 @@ void main() {
         'member': jsonEncode(json),
       }),
     );
-    await tapText(tester, 'Profil');
+    await openMenu(tester, 'Mon profil');
     return fake;
   }
 
@@ -545,6 +551,9 @@ void main() {
               },
             ),
     });
+    await tester.tap(find.byTooltip('Retour'));
+    await tester.pumpAndSettle();
+    await openMenu(tester, 'Paramètres');
     await tapText(tester, 'Changer mon mot de passe');
     await tester.enterText(field('Mot de passe actuel'), 'faux');
     await tester.enterText(field('Nouveau mot de passe'), 'Harpe-et-luth-7');
@@ -564,7 +573,7 @@ void main() {
     await tester.enterText(field('Mot de passe actuel'), 'ancien-bon');
     await tapText(tester, 'Changer le mot de passe');
     expect(find.text('Mot de passe changé.'), findsOneWidget);
-    expect(find.text('Esther Kabongo'), findsOneWidget);
+    expect(find.text('Changer mon mot de passe'), findsOneWidget);
   });
 
   testWidgets('administrateur : ajouter plusieurs districts, puis archiver', (
@@ -607,6 +616,9 @@ void main() {
         return (200, districts[0]);
       },
     });
+    await tester.tap(find.byTooltip('Retour'));
+    await tester.pumpAndSettle();
+    await openMenu(tester, 'Paramètres');
     await tapText(tester, 'Structures de l’Église');
     await tapText(tester, 'Mont-Amba');
     expect(find.text('Rien pour le moment.'), findsOneWidget);
@@ -676,6 +688,9 @@ void main() {
           )
           .body,
     );
+    await tester.tap(find.byTooltip('Retour'));
+    await tester.pumpAndSettle();
+    await openMenu(tester, 'Paramètres');
     await tapText(tester, 'Structures de l’Église');
     await tapText(tester, 'Mont-Amba');
     await tapText(tester, 'Lumière');

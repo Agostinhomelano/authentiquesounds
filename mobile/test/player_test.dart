@@ -1,4 +1,5 @@
 import 'package:authentic_sounds/app.dart';
+import 'package:authentic_sounds/core/device.dart';
 import 'package:authentic_sounds/features/downloads/downloads.dart';
 import 'package:authentic_sounds/features/library/models.dart';
 import 'package:authentic_sounds/features/library/song_page.dart';
@@ -231,7 +232,8 @@ void main() {
     );
     await tester.tap(find.text('Grâce infinie'));
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('Écouter Soprano'));
+    // Il n'y a que l'audio : toucher le nom suffit.
+    await tester.tap(find.text('Soprano'));
     await tester.pumpAndSettle();
     expect(find.text('Soprano · Arrangement original'), findsOneWidget);
     // Seules les voix qui existent sont proposées.
@@ -263,6 +265,93 @@ void main() {
     await tester.tap(find.byTooltip('Fermer le lecteur'));
     await tester.pumpAndSettle();
     expect(find.text('Alto · Arrangement original'), findsNothing);
+  });
+
+  testWidgets('chant suivant, précédent, et enchaînement', (tester) async {
+    Map<String, dynamic> other(String id, String title, List<Object> all) => {
+      ...song(resources: all.cast()),
+      'id': id,
+      'title': title,
+    };
+    final sound = FakeSound();
+    final fake = FakeServer({
+      'GET works/changes/': (_) => (
+        200,
+        changes([
+          other('a', 'Un', [resource('a-sop', 'AUDIO', voice: 'S')]),
+          other('b', 'Deux', [resource('b-text', 'LYRICS', text: 'La')]),
+          other('c', 'Trois', [
+            resource('c-full', 'AUDIO'),
+            resource('c-sop', 'AUDIO', voice: 'S'),
+          ]),
+          other('d', 'Quatre', [resource('d-full', 'AUDIO')]),
+        ]),
+      ),
+      'GET categories/': (_) => (200, <Object>[]),
+    });
+    final device = FakeDevice();
+    await startApp(
+      tester,
+      fake,
+      MemoryStore({'intro_seen': '1'}),
+      sound: sound,
+      device: device,
+    );
+    final titles = {'Un': 'a-sop', 'Trois': 'c-sop', 'Quatre': 'd-full'};
+    // L'ordre est celui de l'écran.
+    final shown = titles.keys.toList()
+      ..sort(
+        (x, y) => tester
+            .getTopLeft(find.text(x))
+            .dy
+            .compareTo(tester.getTopLeft(find.text(y)).dy),
+      );
+    await tester.tap(find.text(shown.first));
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byTooltip(
+        shown.first == 'Quatre' ? 'Écouter Complet' : 'Écouter Soprano',
+      ),
+    );
+    await tester.pumpAndSettle();
+    String last() => sound.loaded.last.$1.split('/')[4].split('-').first;
+    String id(int place) => titles[shown[place]]!.split('-').first;
+
+    // Le chant sans audio est sauté.
+    sound.finish();
+    await tester.pumpAndSettle();
+    expect(last(), id(1));
+    expect(sound.playing, isTrue);
+    await capture(tester, 'lecteur');
+    await tester.tap(find.byTooltip('Chant suivant'));
+    await tester.pumpAndSettle();
+    expect(last(), id(2));
+
+    // Dernier chant : la lecture s'arrête.
+    final count = sound.loaded.length;
+    sound.finish();
+    await tester.pumpAndSettle();
+    expect(sound.loaded, hasLength(count));
+    expect(find.byTooltip('Lecture'), findsOneWidget);
+
+    // Loin du début, « précédent » reprend le chant ; au début, il recule.
+    sound.advanceTo(const Duration(seconds: 40));
+    await tester.tap(find.byTooltip('Chant précédent'));
+    await tester.pumpAndSettle();
+    expect(sound.position, Duration.zero);
+    expect(sound.loaded, hasLength(count));
+    await tester.tap(find.byTooltip('Chant précédent'));
+    await tester.pumpAndSettle();
+    expect(last(), id(1));
+
+    // Sans Internet, rien n'est gardé : la fin du chant n'essaie rien.
+    device.changes.add(Network.none);
+    await tester.pumpAndSettle();
+    final before = sound.loaded.length;
+    sound.finish();
+    await tester.pumpAndSettle();
+    expect(sound.loaded, hasLength(before));
+    expect(tester.takeException(), isNull);
   });
 
   for (final (name, size, scale) in [

@@ -1,13 +1,11 @@
 import 'dart:convert';
 import 'dart:io';
-import 'dart:ui' as ui;
 
 import 'package:authentic_sounds/core/storage/database.dart';
 import 'package:authentic_sounds/core/widgets.dart';
 import 'package:authentic_sounds/features/lists/list_sheets.dart';
 import 'package:authentic_sounds/features/lists/lists.dart';
 import 'package:drift/native.dart';
-import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
@@ -141,31 +139,14 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  Future<void> capture(WidgetTester tester, String name) async {
-    if (!const bool.fromEnvironment('CAPTURES')) return;
-    await tester.runAsync(
-      () => Future<void>.delayed(const Duration(milliseconds: 300)),
-    );
-    await tester.pumpAndSettle();
-    await tester.runAsync(() async {
-      final layer =
-          tester.binding.renderViews.single.debugLayer! as OffsetLayer;
-      final image = await layer.toImage(Offset.zero & tester.view.physicalSize);
-      final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
-      File('build/captures/$name.png')
-        ..createSync(recursive: true)
-        ..writeAsBytesSync(bytes!.buffer.asUint8List());
-    });
-  }
-
   testWidgets('playlist : créer, remplir, ranger, retirer, supprimer', (
     tester,
   ) async {
     await start(tester);
     await tap(tester, find.text('Bibliothèque'));
-    await tap(tester, find.byTooltip('Playlists'));
+    await tap(tester, find.text('Playlists'));
     expect(find.textContaining('Aucune playlist'), findsOneWidget);
-    await tap(tester, find.byTooltip('Créer une liste'));
+    await tap(tester, find.text('Nouvelle playlist'));
     await tap(tester, find.text('Créer'));
     expect(find.text('À remplir.'), findsOneWidget);
     await write(tester, 'Nom', 'Je prépare');
@@ -198,6 +179,21 @@ void main() {
     await tap(tester, find.byTooltip('Retour'));
     expect(find.text('2 chants'), findsOneWidget);
     await capture(tester, 'listes');
+    // Elle est aussi mise en avant sur l'accueil.
+    await tap(tester, find.text('Accueil'));
+    expect(find.text('Mes playlists'), findsOneWidget);
+    expect(find.text('Je prépare'), findsOneWidget);
+    await capture(tester, 'accueil-playlists');
+    await tester.tap(find.byTooltip('Menu').last);
+    await tester.pumpAndSettle();
+    expect(find.text('Téléchargements'), findsOneWidget);
+    await capture(tester, 'menu');
+    await tester.tapAt(const Offset(10, 600));
+    await tester.pumpAndSettle();
+    // Elle est aussi dans la bibliothèque.
+    await tap(tester, find.text('Bibliothèque'));
+    await tester.tap(find.text('Playlists').first);
+    await tester.pumpAndSettle();
     await tap(tester, find.byTooltip('Options pour Je prépare'));
     await tap(tester, find.text('Supprimer la liste'));
     await tap(tester, find.text('Supprimer'));
@@ -213,21 +209,34 @@ void main() {
     await tap(tester, find.text('Grâce infinie'));
     await tap(tester, find.text('Ajouter à une liste'));
     await tap(tester, find.text('Nouvelle liste'));
-    await tap(tester, find.text('Une activité'));
+    await tap(tester, find.text('Un événement'));
     // Un choriste ne peut pas montrer sa liste à tous.
-    expect(find.text('Montrer à tous les membres'), findsNothing);
+    expect(find.text('Partager avec tous les membres'), findsNothing);
     await write(tester, 'Nom', 'Concert');
-    await write(tester, 'Date (facultative)', '31/02/2027');
-    await tap(tester, find.text('Créer'));
-    expect(find.textContaining('Date invalide'), findsOneWidget);
-    await write(tester, 'Date (facultative)', '3/1/2027');
+    // La date se choisit dans un calendrier en français, et peut s'effacer.
+    final now = DateTime.now();
+    final month = DateTime(now.year, now.month + 1);
+    Future<void> pick() async {
+      await tap(tester, find.text('Choisir un jour'));
+      await tap(tester, find.byTooltip('Mois suivant'));
+      await tap(tester, find.text('15'));
+      await capture(tester, 'calendrier');
+      await tap(tester, find.text('Choisir'));
+    }
+
+    await pick();
+    await tap(tester, find.byTooltip('Effacer la date'));
+    await pick();
+    final day = DateTime(month.year, month.month, 15);
+    expect(find.text(writeDay(day)), findsOneWidget);
+    await capture(tester, 'activite-date');
     await tap(tester, find.text('Créer'));
     final made = server.lists.single;
-    expect((made['date'], made['kind']), ('2027-01-03', 'ACTIVITY'));
+    expect((made['date'], made['kind']), (dayCode(day), 'ACTIVITY'));
     expect(made['works'], ['w1']);
     expect(made['is_shared'], false);
     await tap(tester, find.text('Ajouter à une liste'));
-    expect(find.text('Activité · 3 janvier 2027'), findsOneWidget);
+    expect(find.text('Événement · ${writeDay(day)}'), findsOneWidget);
     await capture(tester, 'chant-listes');
     await tap(tester, find.text('Concert'));
     expect(made['works'], isEmpty);
@@ -258,8 +267,8 @@ void main() {
     final file = File('${folder.path}/s.sqlite');
     Future<void> look() async {
       await tap(tester, find.text('Bibliothèque'));
-      await tap(tester, find.byTooltip('Playlists'));
-      await tap(tester, find.text('Activités'));
+      await tap(tester, find.text('Playlists'));
+      await tap(tester, find.text('Événements'));
       expect(
         find.text('1 chant · 3 janvier 2027 · par Jean Mukendi'),
         findsOneWidget,
@@ -283,16 +292,15 @@ void main() {
   testWidgets('un dirigeant montre son activité à tous', (tester) async {
     server.me = member({'role': 'DIRIGEANT'});
     await start(tester);
-    await tap(tester, find.text('Profil'));
-    await tap(tester, find.text('Playlists et activités'));
-    await tap(tester, find.text('Activités'));
-    await tap(tester, find.byTooltip('Créer une liste'));
+    await tap(tester, find.text('Playlists'));
+    await tap(tester, find.text('Événements'));
+    await tap(tester, find.text('Nouvel événement'));
     await write(tester, 'Nom', 'Répétition');
     await tap(tester, find.byType(Switch));
     await capture(tester, 'activite-nouvelle');
     await tap(tester, find.text('Créer'));
     expect(server.lists.single['is_shared'], true);
-    expect(find.text('Activité · visible par tous'), findsOneWidget);
+    expect(find.text('Événement · partagé avec tous'), findsOneWidget);
   });
 
   testWidgets('sans compte : on propose la connexion', (tester) async {
@@ -312,7 +320,7 @@ void main() {
     await tap(tester, find.text('Grâce infinie'));
     await tap(tester, find.text('Ajouter à une liste'));
     await tap(tester, find.text('Nouvelle liste'));
-    await tap(tester, find.text('Une activité'));
+    await tap(tester, find.text('Un événement'));
     await write(tester, 'Nom', 'Répétition générale du concert');
     await tap(tester, find.text('Créer'));
     await tap(tester, find.text('Ajouter à une liste'));
@@ -320,8 +328,8 @@ void main() {
     await tester.pumpAndSettle();
     await tap(tester, find.byTooltip('Retour'));
     await tap(tester, find.text('Bibliothèque'));
-    await tap(tester, find.byTooltip('Playlists'));
-    await tap(tester, find.text('Activités'));
+    await tap(tester, find.text('Playlists'));
+    await tap(tester, find.text('Événements'));
     await tap(tester, find.text('Répétition générale du concert'));
     await tap(tester, find.text('Ranger'));
     await capture(tester, 'liste-gros');
@@ -336,14 +344,14 @@ void main() {
     await tap(tester, find.text('Lire les paroles'));
     server.offline = true;
     await tap(tester, find.text('Corriger les paroles'));
-    expect(find.text('Enregistrer pour tout le monde'), findsNothing);
+    expect(find.text('Enregistrer pour tous'), findsNothing);
     await write(tester, 'Paroles', 'Mes mots à moi');
     await capture(tester, 'paroles-corriger');
-    await tap(tester, find.text('Enregistrer pour moi seul'));
+    await tap(tester, find.text('Enregistrer'));
     expect(find.text('Mes mots à moi'), findsOneWidget);
     expect(server.copies, isEmpty);
     await capture(tester, 'paroles-ma-version');
-    await tap(tester, find.text('Version de tous'));
+    await tap(tester, find.text('Version officielle'));
     expect(find.text('Mes mots à moi'), findsNothing);
     // Le réseau revient : la correction part toute seule.
     server.offline = false;
@@ -366,15 +374,15 @@ void main() {
     await tap(tester, find.text('Grâce infinie'));
     server.offline = true;
     await tap(tester, find.text('Ajouter des paroles'));
-    await tap(tester, find.text('Enregistrer pour moi seul'));
+    await tap(tester, find.text('Enregistrer'));
     expect(find.text('À remplir.'), findsOneWidget);
     await write(tester, 'Paroles', 'Je les ai écrites');
-    await tap(tester, find.text('Enregistrer pour moi seul'));
+    await tap(tester, find.text('Enregistrer'));
     expect(find.text('1 couplet · ma version'), findsOneWidget);
     await capture(tester, 'paroles-ajoutees');
     await tap(tester, find.text('Lire les paroles'));
     expect(find.text('Je les ai écrites'), findsOneWidget);
-    expect(find.text('Version de tous'), findsNothing);
+    expect(find.text('Version officielle'), findsNothing);
     await tap(tester, find.text('Supprimer ma version'));
     expect(find.text('Ajouter des paroles'), findsOneWidget);
     expect(tester.takeException(), isNull);
@@ -399,7 +407,7 @@ void main() {
     // Quitter par erreur ne perd rien.
     await tap(tester, find.byTooltip('Retour'));
     await tap(tester, find.text('Continuer'));
-    await tap(tester, find.text('Enregistrer pour tout le monde'));
+    await tap(tester, find.text('Enregistrer pour tous'));
     expect(sent!['text'], 'Pour tous');
     expect(server.copies, isEmpty);
     expect(find.text('Corriger les paroles'), findsOneWidget);
@@ -457,7 +465,7 @@ void main() {
         },
     });
     await start(tester);
-    await tap(tester, find.text('Profil'));
+    await openMenu(tester, 'Paramètres');
     await tap(tester, find.text('Paroles corrigées'));
     await capture(tester, 'corrections');
     await tap(tester, find.text('Grâce infinie'));
@@ -468,7 +476,7 @@ void main() {
     await tap(tester, find.text('Source de vie'));
     expect(find.text('Texte de tous'), findsOneWidget);
     await capture(tester, 'correction-membre');
-    await tap(tester, find.text('Mettre pour tout le monde'));
+    await tap(tester, find.text('Publier pour tous'));
     await tap(tester, find.text('Source de vie'));
     await tap(tester, find.text('Modifier'));
     await write(tester, 'Paroles', 'Revu');
@@ -522,13 +530,12 @@ void main() {
     picked = true;
     await tap(tester, find.text('Choisir une photo'));
     expect(sent!.headers['content-type'], startsWith('multipart/form-data'));
-    expect(find.text('L’image du chant est changée.'), findsOneWidget);
+    expect(find.text('Image mise à jour.'), findsOneWidget);
   });
 
   test('dates : lecture et ordre des activités', () {
-    expect(parseDay('3/1/2027'), '2027-01-03');
-    expect(parseDay('29-02-2027'), isNull);
-    expect(parseDay('demain'), isNull);
+    expect(dayCode(DateTime(2027, 1, 3)), '2027-01-03');
+    expect(writeDay(DateTime(2027, 1)), '1er janvier 2027');
     SongList at(String id, String? date) => SongList({'id': id, 'date': date});
     expect(
       byDate([

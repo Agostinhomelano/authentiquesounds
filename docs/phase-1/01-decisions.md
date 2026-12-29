@@ -16,12 +16,16 @@ Ce fichier fait foi. Toute nouvelle décision s'ajoute ici avec sa date.
 | D8 | Infrastructure locale et Cloud | Brief | Voir le dossier d'architecture |
 | D9 | Un chant peut n'avoir que ses paroles, et les paroles se lisent seules | 28/12/2026 | Troisième type de ressource, `LYRICS`, stocké en texte et sans fichier |
 | D10 | Les voix peuvent être divisées : Soprano 1, Soprano 2, et de même pour les autres | 28/12/2026 | Chaque division est rattachée à sa voix principale. L'administrateur peut en ajouter |
-| D11 | Playlists personnelles et listes d'activité (concert, répétition) | 29/12/2026 | Une liste est privée. Seul un dirigeant ou un administrateur peut montrer une activité à tous |
+| D11 | Playlists personnelles et événements (concert, répétition) | 29/12/2026 | Une liste est privée. Seul un dirigeant ou un administrateur peut montrer un événement à tous. Les deux sont en tête de la bibliothèque, et sur l'accueil |
 | D12 | L'image d'un chant est la première page de sa partition, remplaçable | 29/12/2026 | Par l'administrateur, ou par la personne qui a publié dans ce chant |
 | D13 | Chaque membre corrige ou ajoute des paroles pour lui seul | 29/12/2026 | La personne qui a posté corrige pour tous. L'administrateur voit tout, publie, modifie, supprime et annule |
 | D14 | Le Wi-Fi et les données mobiles servent aux téléchargements | 29/12/2026 | « Wi-Fi uniquement » devient une option des paramètres |
 | D15 | L'application montre seulement les voix qui existent | 29/12/2026 | Remplace la mention « Absente » de la maquette |
 | D16 | L'application propose elle-même ses mises à jour | 29/12/2026 | L'usager voit la taille et accepte. Android demande toujours son accord pour installer |
+| D17 | Une partition téléchargée est aussi copiée dans les Téléchargements du téléphone | 29/12/2026 | Un compte est nécessaire. Cette copie reste même si le chant est retiré ou la session fermée |
+| D18 | Le lecteur enchaîne les chants de la liste d'où l'écoute est partie | 29/12/2026 | Même voix si elle existe, sinon le chœur complet. Les chants sans audio sont sautés ; hors connexion, ceux qui ne sont pas téléchargés aussi |
+| D19 | Onglets : Accueil, Bibliothèque, Recherche, Playlists. Le profil, les téléchargements et les paramètres sont dans le menu à trois points | 29/12/2026 | Le mot de passe, la déconnexion et l'administration sont dans les paramètres |
+| D20 | Textes courts, adressés au membre : ni « serveur », ni détail technique | 29/12/2026 | Hors connexion, un seul message bref, sans bandeau |
 
 ### Paroles
 

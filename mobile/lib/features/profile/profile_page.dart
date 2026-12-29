@@ -16,14 +16,11 @@ class ProfilePage extends ConsumerWidget {
       return AppPage(
         wood: 300,
         children: [
-          const SizedBox(height: 40),
+          BackHeader('Mon profil', onBack: () => goBack(context)),
+          const SizedBox(height: 24),
           const Center(child: Emblem(120)),
           const SizedBox(height: 24),
-          Text(
-            'Tu visites sans compte',
-            textAlign: TextAlign.center,
-            style: title(26),
-          ),
+          Text('Bienvenue', textAlign: TextAlign.center, style: title(26)),
           const SizedBox(height: 10),
           Text(
             'Crée un compte gratuit pour rejoindre ta communauté.',
@@ -48,7 +45,8 @@ class ProfilePage extends ConsumerWidget {
     return AppPage(
       wood: 260,
       children: [
-        const SizedBox(height: 24),
+        BackHeader('Mon profil', onBack: () => goBack(context)),
+        const SizedBox(height: 20),
         Text(member.fullName, style: title(28)),
         const SizedBox(height: 10),
         Align(alignment: Alignment.centerLeft, child: Pill(member.role)),
@@ -80,57 +78,6 @@ class ProfilePage extends ConsumerWidget {
           'Modifier mon compte',
           icon: 'edit',
           onPressed: () => openPage(context, '/account'),
-        ),
-        const SizedBox(height: 10),
-        AppButton(
-          'Playlists et activités',
-          icon: 'list',
-          secondary: true,
-          onPressed: () => openPage(context, '/lists'),
-        ),
-        const SizedBox(height: 10),
-        AppButton(
-          'Téléchargements',
-          icon: 'dl',
-          secondary: true,
-          onPressed: () => openPage(context, '/downloads'),
-        ),
-        const SizedBox(height: 10),
-        AppButton(
-          'Paramètres',
-          icon: 'gear',
-          secondary: true,
-          onPressed: () => openPage(context, '/settings'),
-        ),
-        const SizedBox(height: 10),
-        if (member.isAdministrator) ...[
-          AppButton(
-            'Structures de l’Église',
-            icon: 'church',
-            secondary: true,
-            onPressed: () => openPage(context, '/structures'),
-          ),
-          const SizedBox(height: 10),
-          AppButton(
-            'Paroles corrigées',
-            icon: 'text',
-            secondary: true,
-            onPressed: () => openPage(context, '/lyrics-changes'),
-          ),
-          const SizedBox(height: 10),
-        ],
-        AppButton(
-          'Changer mon mot de passe',
-          icon: 'lock',
-          secondary: true,
-          onPressed: () => openPage(context, '/account/password'),
-        ),
-        const SizedBox(height: 10),
-        AppButton(
-          'Se déconnecter',
-          icon: 'out',
-          secondary: true,
-          onPressed: () => ref.read(sessionProvider.notifier).logout(),
         ),
       ],
     );

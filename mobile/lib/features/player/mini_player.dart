@@ -58,6 +58,8 @@ class MiniPlayer extends ConsumerWidget {
               ),
               const SizedBox(width: 6),
               PlayButton(now, player.toggle),
+              if (player.hasNext)
+                SkipButton('next', 'Chant suivant', player.next),
               RoundButton(
                 'x',
                 'Fermer le lecteur',

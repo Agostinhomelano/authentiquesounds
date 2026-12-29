@@ -180,7 +180,7 @@ class _CodePageState extends ConsumerState<CodePage> with FormSending {
               : LinkButton('Renvoyer un code', busy ? null : _resend),
         ),
         const SizedBox(height: 12),
-        const InfoPanel('Pense à regarder dans les courriers indésirables.'),
+        const InfoPanel('Vérifie aussi tes courriers indésirables.'),
       ],
     );
   }

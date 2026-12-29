@@ -277,52 +277,79 @@ class _VoiceRow extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final kept = watchKept(ref, {
-      if (audio case final audio?) audio.id,
-      if (!shared)
-        if (score case final score?) score.id,
-    });
+    bool has(Resource? resource) =>
+        resource != null && watchKept(ref, {resource.id}) == Kept.all;
+    final audioKept = has(audio);
+    final scoreKept = has(score);
     final pages = score?.pages ?? 0;
-    return ConstrainedBox(
-      constraints: const BoxConstraints(minHeight: 58),
-      child: Row(
-        children: [
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(name, style: body(15.5, 600)),
-                Text(
-                  [
-                    if (audio != null) 'Audio ${audio!.duration}',
-                    if (score != null)
-                      shared
-                          ? 'partition commune'
-                          : pages == 1
-                          ? 'Partition 1 page'
-                          : 'Partition $pages pages',
-                  ].join(' · '),
-                  style: body(13, 400, AppColors.textSoft),
-                ),
-                if (kept != Kept.none) KeptLabel(kept),
-              ],
+    // Un seul choix : le nom l'ouvre aussi. Avec les deux, ce sont les boutons.
+    final VoidCallback? onName = switch ((audio, score)) {
+      (_?, null) => onPlay,
+      (null, final score?) => () => onRead(score),
+      _ => null,
+    };
+    return InkWell(
+      onTap: onName,
+      borderRadius: BorderRadius.circular(12),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 58),
+        child: Row(
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(name, style: body(15.5, 600)),
+                  Text(
+                    [
+                      if (audio != null) 'Audio ${audio!.duration}',
+                      if (score != null)
+                        shared
+                            ? 'partition commune'
+                            : pages == 1
+                            ? 'Partition 1 page'
+                            : 'Partition $pages pages',
+                    ].join(' · '),
+                    style: body(13, 400, AppColors.textSoft),
+                  ),
+                  if (audioKept || scoreKept)
+                    KeptLabel(
+                      Kept.all,
+                      what: !scoreKept
+                          ? 'Audio téléchargé'
+                          : audioKept
+                          ? 'Audio et partition téléchargés'
+                          : 'Partition téléchargée',
+                    ),
+                ],
+              ),
             ),
-          ),
-          if (audio != null) _action('play', 'Écouter $name', onPlay),
-          if (audio != null && score != null) const SizedBox(width: 11),
-          if (score case final score?)
-            _action('sheet', 'Partition $name', () => onRead(score)),
-        ],
+            if (audio != null) _action('play', 'Écouter $name', onPlay),
+            if (audio != null && score != null) const SizedBox(width: 11),
+            if (score case final score?)
+              _action(
+                'sheet',
+                scoreKept ? 'Partition $name, téléchargée' : 'Partition $name',
+                () => onRead(score),
+                fill: scoreKept ? AppColors.kept : AppColors.amber,
+              ),
+          ],
+        ),
       ),
     );
   }
 
-  Widget _action(String icon, String label, VoidCallback onTap) => RoundButton(
+  Widget _action(
+    String icon,
+    String label,
+    VoidCallback onTap, {
+    Color fill = AppColors.amber,
+  }) => RoundButton(
     icon,
     label,
     onTap,
-    background: AppColors.amber,
+    background: fill,
     color: AppColors.ebony,
     iconSize: 20,
   );

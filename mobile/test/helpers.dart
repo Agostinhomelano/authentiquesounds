@@ -1,3 +1,4 @@
+import 'dart:ui' as ui;
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -12,6 +13,7 @@ import 'package:authentic_sounds/features/library/covers.dart';
 import 'package:authentic_sounds/features/library/models.dart';
 import 'package:drift/drift.dart' show QueryExecutor, driftRuntimeOptions;
 import 'package:drift/native.dart';
+import 'package:flutter/rendering.dart' show OffsetLayer;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -113,6 +115,11 @@ final onePixel = base64Decode(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
 );
 
+/// Page blanche haute de 2 pour une largeur de 1.
+final tallPage = base64Decode(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAACCAAAAAC86un7AAAADElEQVR4nGN4x/AOAAO8Ad3bw44dAAAAAElFTkSuQmCC',
+);
+
 class FakeDevice extends Device {
   FakeDevice([this.directory]);
 
@@ -133,7 +140,7 @@ class FakeDevice extends Device {
   @override
   Future<Uint8List> pdfPicture(String path, int page, int width) async {
     drawn.add(page);
-    return onePixel;
+    return tallPage;
   }
 
   @override
@@ -144,6 +151,15 @@ class FakeDevice extends Device {
       Directory('${directory!.path}/updates').create();
   @override
   Future<void> install(String path) async => installs.add(path);
+
+  @override
+  Future<bool> save(String path, String name, String mime) async {
+    saved.add('$name $mime');
+    return true;
+  }
+
+  /// Fichiers copiés dans les Téléchargements.
+  final saved = <String>[];
 
   /// Fichiers donnés à l'installateur.
   final installs = <String>[];
@@ -406,4 +422,29 @@ Future<void> loadFonts() async {
       ..addFont(rootBundle.load('assets/fonts/$name.ttf'));
     await loader.load();
   }
+}
+
+/// Photo de l'écran, seulement avec --dart-define=CAPTURES=true.
+Future<void> capture(WidgetTester tester, String name) async {
+  if (!const bool.fromEnvironment('CAPTURES')) return;
+  await tester.runAsync(
+    () => Future<void>.delayed(const Duration(milliseconds: 300)),
+  );
+  await tester.pumpAndSettle();
+  await tester.runAsync(() async {
+    final layer = tester.binding.renderViews.single.debugLayer! as OffsetLayer;
+    final image = await layer.toImage(Offset.zero & tester.view.physicalSize);
+    final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
+    File('build/captures/$name.png')
+      ..createSync(recursive: true)
+      ..writeAsBytesSync(bytes!.buffer.asUint8List());
+  });
+}
+
+/// Les trois points d'un onglet, puis une ligne du menu.
+Future<void> openMenu(WidgetTester tester, String line) async {
+  await tester.tap(find.byTooltip('Menu').last);
+  await tester.pumpAndSettle();
+  await tester.tap(find.text(line).last);
+  await tester.pumpAndSettle();
 }

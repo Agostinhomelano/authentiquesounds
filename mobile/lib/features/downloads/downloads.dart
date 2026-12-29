@@ -21,7 +21,7 @@ enum DownloadStatus { waiting, running, paused, failed, done }
 /// Pourquoi toute la file attend. Rien à faire pour l'usager : elle repart seule.
 enum Blocked {
   account('Connecte-toi pour reprendre'),
-  offline('En attente du réseau'),
+  offline('En attente de connexion'),
   wifi('En attente du Wi-Fi');
 
   const Blocked(this.label);
@@ -166,7 +166,7 @@ class DownloadsController extends Notifier<DownloadQueue> {
   Future<void> add(String work, Iterable<Resource> resources) async {
     if (!ref.read(deviceProvider).canStore) {
       throw const DownloadRefused(
-        'Le téléchargement marche dans l’application Android.',
+        'Télécharge les chants depuis l’application Android.',
       );
     }
     if (ref.read(sessionProvider).member == null) {
@@ -194,15 +194,13 @@ class DownloadsController extends Notifier<DownloadQueue> {
     final room = state.limit - state._reserved;
     if (size > room) {
       throw DownloadRefused(
-        'Il faut ${formatSize(size)}, et il reste '
-        '${formatSize(room < 0 ? 0 : room)} sur les '
-        '${formatSize(state.limit)} autorisés.',
+        'Limite de téléchargement atteinte. Libère de l’espace ou augmente-la dans les paramètres.',
       );
     }
     final missing = state._reserved - state.used;
     if (size > 0 && size + missing + _spare > free) {
       throw DownloadRefused(
-        'Le téléphone n’a pas assez de place : il faut ${formatSize(size)}.',
+        'Espace insuffisant : ${formatSize(size)} nécessaires.',
       );
     }
     state = state._with(items: [...state.items, ...fresh]);
@@ -518,8 +516,8 @@ class DownloadsController extends Notifier<DownloadQueue> {
         job,
         DownloadStatus.failed,
         problem: free < _spare
-            ? 'Plus assez de place sur le téléphone'
-            : 'Le téléphone n’a pas pu écrire le fichier',
+            ? 'Espace insuffisant sur le téléphone'
+            : 'Le téléchargement a échoué. Réessaie.',
       );
     } on Exception catch (error) {
       // Coupure, serveur muet ou session à renouveler : on garde ce qui est là.
@@ -570,6 +568,13 @@ class DownloadsController extends Notifier<DownloadQueue> {
     final DownloadRow(:size, :sha256, :url) = item.row;
     final part = _part(item);
     final device = ref.read(deviceProvider);
+    // Déjà ouverte à l'écran : inutile de la demander une seconde fois.
+    final viewed = viewedFile(sha256);
+    if (!part.existsSync() &&
+        viewed.existsSync() &&
+        viewed.lengthSync() == size) {
+      await viewed.copy(part.path);
+    }
     final (:done, :problem) = await fetchFile(
       ref.read(apiProvider),
       url: url,

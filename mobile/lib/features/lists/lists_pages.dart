@@ -1,4 +1,5 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../app.dart';
@@ -12,11 +13,12 @@ import '../library/repository.dart';
 import '../library/work_widgets.dart';
 import '../player/mini_player.dart';
 import '../player/player.dart';
+import '../profile/more_menu.dart';
 import 'list_sheets.dart';
 import 'lists.dart';
 
-/// Relit les listes et les chants : une activité peut avoir un chant tout neuf.
-Future<void> _refresh(BuildContext context, WidgetRef ref) => tryChange(
+/// Relit les listes et les chants : un événement peut avoir un chant tout neuf.
+Future<void> refreshLists(BuildContext context, WidgetRef ref) => tryChange(
   context,
   () => Future.wait([
     ref.read(listsProvider.notifier).refresh(),
@@ -32,8 +34,47 @@ class ListsPage extends ConsumerStatefulWidget {
 }
 
 class _ListsPageState extends ConsumerState<ListsPage> {
-  bool _activities = false;
+  bool _events = false;
 
+  @override
+  Widget build(BuildContext context) {
+    final member = ref.watch(sessionProvider).member;
+    return AppPage(
+      onRefresh: member == null ? null : () => refreshLists(context, ref),
+      children: [
+        const SizedBox(height: 20),
+        const TabHeader('Playlists'),
+        const SizedBox(height: 18),
+        ChoiceStrip([
+          ChoiceButton(
+            'Mes playlists',
+            !_events,
+            () => setState(() => _events = false),
+          ),
+          ChoiceButton(
+            'Événements',
+            _events,
+            () => setState(() => _events = true),
+          ),
+        ]),
+        const SizedBox(height: 18),
+        ListsView(events: _events),
+      ],
+    );
+  }
+}
+
+/// Les playlists du membre, ou les événements, avec de quoi en créer.
+class ListsView extends ConsumerStatefulWidget {
+  const ListsView({super.key, required this.events});
+
+  final bool events;
+
+  @override
+  ConsumerState<ListsView> createState() => _ListsViewState();
+}
+
+class _ListsViewState extends ConsumerState<ListsView> {
   @override
   void initState() {
     super.initState();
@@ -42,68 +83,31 @@ class _ListsPageState extends ConsumerState<ListsPage> {
     });
   }
 
-  Future<void> _create() async {
-    final made = await openListForm(context, activity: _activities);
-    if (made == null || !mounted) return;
-    setState(() => _activities = made.isActivity);
-    openPage(context, '/lists/${made.id}');
-  }
-
   @override
-  Widget build(BuildContext context) {
-    final member = ref.watch(sessionProvider).member;
-    return AppPage(
-      bottom: ref.watch(playerProvider) == null ? null : const MiniPlayer(),
-      onRefresh: member == null ? null : () => _refresh(context, ref),
-      children: [
-        Row(
-          children: [
-            Expanded(
-              child: BackHeader(
-                'Playlists',
-                onBack: () => goBack(context, '/library'),
-              ),
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: ref.watch(sessionProvider).member == null
+        ? [
+            const InfoPanel(
+              'Connecte-toi pour créer des playlists et suivre les événements.',
             ),
-            if (member != null)
-              RoundButton(
-                'plus',
-                'Créer une liste',
-                _create,
-                background: AppColors.amber,
-                color: AppColors.ebony,
-              ),
+            const SizedBox(height: 18),
+            AppButton(
+              'Se connecter',
+              onPressed: () => openPage(context, '/login'),
+            ),
+          ]
+        : [
+            AppButton(
+              widget.events ? 'Nouvel événement' : 'Nouvelle playlist',
+              icon: 'plus',
+              secondary: true,
+              onPressed: () => createList(context, event: widget.events),
+            ),
+            const SizedBox(height: 14),
+            ..._content(),
           ],
-        ),
-        const SizedBox(height: 18),
-        if (member == null) ...[
-          const InfoPanel(
-            'Connecte-toi pour ranger tes chants dans des playlists et voir '
-            'ceux des prochaines activités.',
-          ),
-          const SizedBox(height: 18),
-          AppButton(
-            'Se connecter',
-            onPressed: () => openPage(context, '/login'),
-          ),
-        ] else ...[
-          ChoiceStrip([
-            ChoiceButton(
-              'Mes playlists',
-              !_activities,
-              () => setState(() => _activities = false),
-            ),
-            ChoiceButton(
-              'Activités',
-              _activities,
-              () => setState(() => _activities = true),
-            ),
-          ]),
-          const SizedBox(height: 18),
-          ..._content(),
-        ],
-      ],
-    );
-  }
+  );
 
   List<Widget> _content() {
     final all = ref.watch(listsProvider);
@@ -121,25 +125,148 @@ class _ListsPageState extends ConsumerState<ListsPage> {
           ),
       ];
     }
-    final lists = all.value!.where((list) => list.isActivity == _activities);
+    final lists = all.value!.where((list) => list.isActivity == widget.events);
     if (lists.isEmpty) {
       return [
         Text(
-          _activities
-              ? 'Aucune activité. Crée une liste pour un concert ou une '
-                    'répétition, puis ajoute les chants à travailler.'
-              : 'Aucune playlist. Crée la première pour les chants que tu '
-                    'écoutes souvent ou que tu prépares.',
+          widget.events
+              ? 'Aucun événement. Prépare ici les chants d’un concert ou d’une répétition.'
+              : 'Aucune playlist. Rassemble ici les chants que tu écoutes ou prépares.',
           style: body(15, 400, AppColors.textSoft),
         ),
       ];
     }
     return [
       for (final list
-          in _activities ? byDate(lists, DateTime.now()) : lists.toList())
+          in widget.events ? byDate(lists, DateTime.now()) : lists.toList())
         _ListLine(list, key: ValueKey(list.id)),
     ];
   }
+}
+
+/// Crée une liste, puis l'ouvre pour y ajouter des chants.
+Future<void> createList(BuildContext context, {bool event = false}) async {
+  final made = await openListForm(context, activity: event);
+  if (made != null && context.mounted) openPage(context, '/lists/${made.id}');
+}
+
+/// Sur l'accueil : les playlists, puis les événements à venir.
+class HomeLists extends ConsumerWidget {
+  const HomeLists({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    if (ref.watch(sessionProvider).member == null) {
+      return const SizedBox.shrink();
+    }
+    final all = ref.watch(listsProvider).value;
+    if (all == null) return const SizedBox.shrink();
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final lists = [
+      ...all.where((list) => !list.isActivity),
+      ...byDate(
+        all.where(
+          (list) => list.isActivity && !(list.date?.isBefore(today) ?? false),
+        ),
+        now,
+      ),
+    ];
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 24),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Expanded(child: Text('Mes playlists', style: body(18, 700))),
+              LinkButton('Tout voir', () => context.go('/lists')),
+            ],
+          ),
+          const SizedBox(height: 6),
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              spacing: 13,
+              children: [
+                for (final list in lists.take(10)) _ListCard(list),
+                _Card(
+                  'Nouvelle playlist',
+                  '',
+                  const AppIcon('plus', size: 30, color: AppColors.amber),
+                  () => createList(context),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ListCard extends ConsumerWidget {
+  const _ListCard(this.list);
+
+  final SongList list;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final songs = ref.watch(listSongsProvider(list.works.join(','))).value;
+    return _Card(
+      list.title,
+      list.day ?? countSongs(songs?.length ?? list.works.length),
+      songs != null && songs.isNotEmpty
+          ? SongCover(songs.first, size: _Card.side, radius: 14)
+          : const AppIcon('list', size: 30, color: AppColors.honey),
+      () => openPage(context, '/lists/${list.id}'),
+    );
+  }
+}
+
+class _Card extends StatelessWidget {
+  const _Card(this.name, this.detail, this.picture, this.onTap);
+
+  static const side = 116.0;
+
+  final String name;
+  final String detail;
+  final Widget picture;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) => InkWell(
+    onTap: onTap,
+    borderRadius: BorderRadius.circular(14),
+    child: SizedBox(
+      width: side,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Container(
+            width: side,
+            height: side,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              color: AppColors.surfaceHigh,
+              borderRadius: BorderRadius.circular(14),
+            ),
+            child: picture,
+          ),
+          const SizedBox(height: 7),
+          Text(
+            name,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: body(14, 600),
+          ),
+          if (detail.isNotEmpty)
+            Text(detail, style: body(12.5, 400, AppColors.textSoft)),
+        ],
+      ),
+    ),
+  );
 }
 
 class _ListLine extends ConsumerWidget {
@@ -244,7 +371,7 @@ class _ListPageState extends ConsumerState<ListPage> {
     final list = all.value?.where((list) => list.id == widget.id).firstOrNull;
     return AppPage(
       bottom: ref.watch(playerProvider) == null ? null : const MiniPlayer(),
-      onRefresh: () => _refresh(context, ref),
+      onRefresh: () => refreshLists(context, ref),
       children: [
         Row(
           children: [
@@ -254,12 +381,12 @@ class _ListPageState extends ConsumerState<ListPage> {
                 subtitle: list == null
                     ? null
                     : [
-                        list.isActivity ? 'Activité' : 'Playlist',
+                        list.isActivity ? 'Événement' : 'Playlist',
                         ?list.day,
                         if (!list.mine)
                           'par ${list.owner}'
                         else if (list.shared)
-                          'visible par tous',
+                          'partagé avec tous',
                       ].join(' · '),
                 onBack: () => goBack(context, '/lists'),
               ),
@@ -323,13 +450,13 @@ class _ListPageState extends ConsumerState<ListPage> {
       if (songs.isEmpty)
         Text(
           list.mine
-              ? 'Ajoute les chants ici, ou depuis la page d’un chant.'
-              : 'Pas encore de chant dans cette liste.',
+              ? 'Ajoute tes premiers chants.'
+              : 'Aucun chant pour le moment.',
           style: body(15, 400, AppColors.textSoft),
         )
       else if (_editing && list.mine) ...[
         Text(
-          'Fais glisser pour réordonner.',
+          'Fais glisser pour changer l’ordre.',
           style: body(13.5, 400, AppColors.textSoft),
         ),
         ReorderableListView.builder(
@@ -351,7 +478,8 @@ class _ListPageState extends ConsumerState<ListPage> {
           ),
         ),
       ] else
-        for (final song in songs) WorkRow(song, key: ValueKey(song.id)),
+        for (final song in songs)
+          WorkRow(song, among: songs, key: ValueKey(song.id)),
     ];
   }
 }

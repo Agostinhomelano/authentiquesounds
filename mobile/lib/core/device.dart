@@ -42,6 +42,11 @@ class Device {
         'width': width,
       }))!;
 
+  /// Copie un fichier dans les Téléchargements du téléphone. Faux si cet
+  /// Android, trop ancien, a ouvert le partage à la place.
+  Future<bool> save(String path, String name, String mime) async => (await _pdf
+      .invokeMethod<bool>('save', {'path': path, 'name': name, 'mime': mime}))!;
+
   /// La version installée. `build` augmente à chaque version publiée.
   Future<({String name, int build})> version() async {
     final info = (await _app.invokeMapMethod<String, Object?>('version'))!;

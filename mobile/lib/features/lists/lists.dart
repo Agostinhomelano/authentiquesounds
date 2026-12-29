@@ -14,6 +14,10 @@ const _months = [
   'septembre', 'octobre', 'novembre', 'décembre',
 ];
 
+/// « 3 janvier 2027 »
+String writeDay(DateTime d) =>
+    '${d.day == 1 ? '1er' : d.day} ${_months[d.month - 1]} ${d.year}';
+
 /// Une playlist personnelle, ou les chants d'une activité.
 class SongList {
   SongList(this.json);
@@ -29,11 +33,7 @@ class SongList {
   bool get mine => json['mine'] as bool;
   List<String> get works => (json['works'] as List).cast();
 
-  String? get day => switch (date) {
-    null => null,
-    final d =>
-      '${d.day == 1 ? '1er' : d.day} ${_months[d.month - 1]} ${d.year}',
-  };
+  String? get day => date == null ? null : writeDay(date!);
 
   SongList withWorks(List<String> works) => SongList({...json, 'works': works});
 }

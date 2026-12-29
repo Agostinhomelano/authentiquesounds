@@ -24,7 +24,7 @@ class ApiException implements Exception {
 
   /// Le serveur n'a pas répondu.
   static const offline = ApiException(
-    'Pas de connexion au serveur. Vérifie ton réseau.',
+    'Pas de connexion. Vérifie ton Internet et réessaie.',
   );
 
   final String message;
@@ -45,12 +45,15 @@ class ApiException implements Exception {
       json = null;
     }
     if (status == 429) {
-      return ApiException('Trop d’essais. Attends un peu.', status: status);
+      return ApiException(
+        'Trop de tentatives. Réessaie dans quelques minutes.',
+        status: status,
+      );
     }
     if (json is! Map<String, dynamic>) {
       final first = json is List && json.isNotEmpty ? '${json.first}' : null;
       return ApiException(
-        first ?? 'Le serveur a rencontré un problème.',
+        first ?? 'Une erreur est survenue. Réessaie dans un instant.',
         status: status,
       );
     }
@@ -69,8 +72,8 @@ class ApiException implements Exception {
           ? detail
           : fields['non_field_errors'] ??
                 (fields.isEmpty
-                    ? 'Le serveur a rencontré un problème.'
-                    : 'Vérifie les champs signalés.'),
+                    ? 'Une erreur est survenue. Réessaie dans un instant.'
+                    : 'Certaines informations sont à corriger.'),
       status: status,
       code: detail != null && json['code'] is String
           ? json['code'] as String

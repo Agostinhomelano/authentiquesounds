@@ -104,13 +104,13 @@ final routerProvider = Provider<GoRouter>((ref) {
         },
       ),
       StatefulShellRoute.indexedStack(
-        builder: (_, _, shell) => WithOfflineLine(_Shell(shell)),
+        builder: (_, _, shell) => _Shell(shell),
         branches: [
           for (final (path, page) in const [
             ('/home', HomePage()),
             ('/library', LibraryPage()),
             ('/search', SearchPage()),
-            ('/profile', ProfilePage()),
+            ('/lists', ListsPage()),
           ])
             StatefulShellBranch(
               routes: [GoRoute(path: path, builder: (_, _) => page)],
@@ -118,28 +118,18 @@ final routerProvider = Provider<GoRouter>((ref) {
         ],
       ),
       GoRoute(path: '/player', builder: (_, _) => const PlayerPage()),
+      GoRoute(path: '/downloads', builder: (_, _) => const DownloadsPage()),
       GoRoute(
-        path: '/downloads',
-        builder: (_, _) => const WithOfflineLine(DownloadsPage()),
-      ),
-      GoRoute(
-        path: '/lists',
-        builder: (_, _) => const WithOfflineLine(ListsPage()),
+        path: '/lists/:id',
+        builder: (_, state) => ListPage(state.pathParameters['id']!),
         routes: [
           GoRoute(
-            path: ':id',
-            builder: (_, state) =>
-                WithOfflineLine(ListPage(state.pathParameters['id']!)),
-            routes: [
-              GoRoute(
-                path: 'add',
-                builder: (_, state) =>
-                    AddSongsPage(state.pathParameters['id']!),
-              ),
-            ],
+            path: 'add',
+            builder: (_, state) => AddSongsPage(state.pathParameters['id']!),
           ),
         ],
       ),
+      GoRoute(path: '/profile', builder: (_, _) => const ProfilePage()),
       GoRoute(path: '/settings', builder: (_, _) => const SettingsPage()),
       GoRoute(path: '/account', builder: (_, _) => const EditProfilePage()),
       GoRoute(
@@ -168,8 +158,7 @@ final routerProvider = Provider<GoRouter>((ref) {
       ),
       GoRoute(
         path: '/song/:id',
-        builder: (_, state) =>
-            WithOfflineLine(SongPage(state.pathParameters['id']!)),
+        builder: (_, state) => SongPage(state.pathParameters['id']!),
         routes: [
           GoRoute(
             path: 'score/:resource',
@@ -234,7 +223,12 @@ class App extends ConsumerWidget {
       title: 'Authentic Sounds',
       debugShowCheckedModeBanner: false,
       theme: appTheme(),
+      // Le calendrier et les menus d'Android, en français.
+      locale: const Locale('fr'),
+      supportedLocales: const [Locale('fr')],
+      localizationsDelegates: GlobalMaterialLocalizations.delegates,
       routerConfig: ref.watch(routerProvider),
+      builder: (_, child) => OfflineNotice(child!),
     );
   }
 }
@@ -248,7 +242,7 @@ class _Shell extends StatelessWidget {
     ('home', 'Accueil'),
     ('lib', 'Bibliothèque'),
     ('search', 'Recherche'),
-    ('user', 'Profil'),
+    ('list', 'Playlists'),
   ];
 
   @override

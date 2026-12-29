@@ -19,12 +19,10 @@ Future<void> editLyrics(
   required String text,
   required String translation,
   required List<LyricsAction> actions,
-  required String note,
   String title = 'Corriger les paroles',
 }) => Navigator.of(context).push(
   MaterialPageRoute<void>(
-    builder: (_) =>
-        _LyricsEditor(title, song, text, translation, actions, note),
+    builder: (_) => _LyricsEditor(title, song, text, translation, actions),
   ),
 );
 
@@ -35,7 +33,6 @@ class _LyricsEditor extends ConsumerStatefulWidget {
     this.text,
     this.translation,
     this.actions,
-    this.note,
   );
 
   final String title;
@@ -43,7 +40,6 @@ class _LyricsEditor extends ConsumerStatefulWidget {
   final String text;
   final String translation;
   final List<LyricsAction> actions;
-  final String note;
 
   @override
   ConsumerState<_LyricsEditor> createState() => _LyricsEditorState();
@@ -67,7 +63,7 @@ class _LyricsEditorState extends ConsumerState<_LyricsEditor> with FormSending {
   void _save(int index) {
     _chosen = index;
     final (text, translation) = (_text.text.trim(), _translation.text.trim());
-    final long = 'Trop long : 20 000 lettres au plus.';
+    final long = 'Texte trop long (20 000 caractères maximum).';
     if (text.isEmpty || text.length > 20000 || translation.length > 20000) {
       refuse({
         if (text.isEmpty) 'text': 'À remplir.',
@@ -115,7 +111,7 @@ class _LyricsEditorState extends ConsumerState<_LyricsEditor> with FormSending {
         BackHeader(widget.title, subtitle: widget.song, onBack: _leave),
         const SizedBox(height: 18),
         Text(
-          'Laisse une ligne vide entre deux strophes.',
+          'Sépare les strophes par une ligne vide.',
           style: body(14, 400, AppColors.textSoft),
         ),
         const SizedBox(height: 14),
@@ -148,7 +144,6 @@ class _LyricsEditorState extends ConsumerState<_LyricsEditor> with FormSending {
           ),
           const SizedBox(height: 10),
         ],
-        Text(widget.note, style: body(13, 400, AppColors.textSoft)),
       ],
     ),
   );

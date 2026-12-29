@@ -34,11 +34,11 @@ flutter test
 | `lib/core` | Couleurs, composants, icônes, liaison avec l'API |
 | `lib/features/auth` | Présentation, connexion, inscription, code e-mail |
 | `lib/features/library` | Accueil, bibliothèque, recherche, fiche, images, paroles, partitions |
-| `lib/features/lists` | Playlists et activités |
+| `lib/features/lists` | Playlists et événements (`ACTIVITY` dans l'API) |
 | `lib/features/update` | Nouvelle version de l'application |
 | `lib/features/admin` | Paroles corrigées, pour l'administrateur |
 | `lib/features/downloads` | File de téléchargement, limite d'espace, Wi-Fi uniquement |
-| `lib/features/profile` | Profil et déconnexion |
+| `lib/features/profile` | Menu à trois points, profil, paramètres et déconnexion |
 | `assets/art` | Emblème et pochettes des maquettes |
 
 ## Mémoire du téléphone

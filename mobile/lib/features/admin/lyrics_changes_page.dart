@@ -72,7 +72,7 @@ class _LyricsChangesPageState extends ConsumerState<LyricsChangesPage> {
       children: [
         BackHeader(
           'Paroles corrigées',
-          onBack: () => goBack(context, '/profile'),
+          onBack: () => goBack(context, '/settings'),
         ),
         const SizedBox(height: 18),
         ChoiceStrip([
@@ -90,7 +90,7 @@ class _LyricsChangesPageState extends ConsumerState<LyricsChangesPage> {
         else if (data.rows.isEmpty)
           Text(
             _copies
-                ? 'Aucun membre n’a de version personnelle.'
+                ? 'Aucune version personnelle.'
                 : 'Aucune correction pour le moment.',
             style: body(15, 400, AppColors.textSoft),
           )
@@ -179,7 +179,7 @@ class _ChangeSheetState extends ConsumerState<_ChangeSheet> with FormSending {
         backgroundColor: AppColors.surface,
         title: Text('Supprimer cette version ?', style: title(21)),
         content: Text(
-          '${_row['member']} retrouvera les paroles de tout le monde.',
+          '${_row['member']} retrouvera la version officielle.',
           style: body(14.5, 400, AppColors.textSoft),
         ),
         actions: [
@@ -200,7 +200,6 @@ class _ChangeSheetState extends ConsumerState<_ChangeSheet> with FormSending {
       song: '${_row['title']} · ${_row['member']}',
       text: _row['text'] as String,
       translation: _row['translation'] as String,
-      note: 'Seule la version de ${_row['member']} change.',
       actions: [
         (
           label: 'Enregistrer',
@@ -266,10 +265,10 @@ class _ChangeSheetState extends ConsumerState<_ChangeSheet> with FormSending {
             ],
             if (widget.copy) ...[
               AppButton(
-                'Mettre pour tout le monde',
+                'Publier pour tous',
                 busy: busy,
                 onPressed: () => _do(
-                  'C’est maintenant le texte de tout le monde.',
+                  'Paroles publiées pour tous.',
                   (api) => api.post('${_path}publish/', const {}),
                 ),
               ),
@@ -289,8 +288,7 @@ class _ChangeSheetState extends ConsumerState<_ChangeSheet> with FormSending {
               ),
             ] else if (undone)
               Text(
-                'Ces paroles ont encore changé depuis, ou cette correction est '
-                'déjà annulée.',
+                'Cette correction ne peut plus être annulée.',
                 style: body(14, 400, AppColors.textSoft),
               )
             else
@@ -298,7 +296,7 @@ class _ChangeSheetState extends ConsumerState<_ChangeSheet> with FormSending {
                 'Annuler cette correction',
                 busy: busy,
                 onPressed: () => _do(
-                  'Les paroles d’avant sont revenues.',
+                  'Correction annulée.',
                   (api) => api.post('${_path}undo/', const {}),
                 ),
               ),

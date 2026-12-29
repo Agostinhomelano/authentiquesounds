@@ -95,7 +95,10 @@ void main() {
       expect(ranges, isEmpty); // rien sans l'accord de l'usager
       cutAt = 2000;
       await update.install();
-      expect(box.read(updateProvider).problem, contains('Connexion coupée'));
+      expect(
+        box.read(updateProvider).problem,
+        contains('Connexion interrompue'),
+      );
       expect(box.read(updateProvider).received, 2000);
       expect(device.installs, isEmpty);
       await update.install();
@@ -122,18 +125,18 @@ void main() {
       final update = box.read(updateProvider.notifier);
       await update.check();
       await update.install();
-      expect(box.read(updateProvider).problem, contains('abîmé'));
+      expect(box.read(updateProvider).problem, contains('a échoué'));
       expect(box.read(updateProvider).received, 0);
       expect(device.installs, isEmpty);
     });
 
-    test('pas assez de place, ou rien de publié', () async {
+    test('Espace insuffisant, ou rien de publié', () async {
       device.free = apk.length * 2;
       final box = open();
       final update = box.read(updateProvider.notifier);
       await update.check();
       await update.install();
-      expect(box.read(updateProvider).problem, contains('place'));
+      expect(box.read(updateProvider).problem, contains('Espace insuffisant'));
       expect(ranges, isEmpty);
       latest = null;
       await update.check();
@@ -175,12 +178,7 @@ void main() {
     await settle();
     expect(find.textContaining('Nouvelle version'), findsNothing);
     latest = {...release(), 'size': 24600000};
-    await tester.tap(find.text('Profil'));
-    await tester.pumpAndSettle();
-    await tester.ensureVisible(find.text('Paramètres'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Paramètres'));
-    await tester.pumpAndSettle();
+    await openMenu(tester, 'Paramètres');
     expect(find.text('Version 0.2.0'), findsOneWidget);
     await tester.ensureVisible(find.text('Chercher une mise à jour'));
     await tester.pumpAndSettle();

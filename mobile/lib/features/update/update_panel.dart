@@ -58,9 +58,7 @@ class UpdatePanel extends ConsumerWidget {
               ),
               const SizedBox(height: 10),
               Text(
-                'Android te demandera ton accord. La première fois, autorise '
-                'Authentic Sounds à installer des applications. Tes chants et '
-                'ton compte restent.',
+                'Si ton téléphone le demande, autorise l’installation.',
                 style: body(12.5, 400, AppColors.textSoft),
               ),
             ],
@@ -88,7 +86,7 @@ class _VersionPanelState extends ConsumerState<VersionPanel> {
     try {
       await ref.read(updateProvider.notifier).check();
       message = ref.read(updateProvider).release == null
-          ? 'Tu as la dernière version.'
+          ? 'Ton application est à jour.'
           : 'Une nouvelle version est disponible.';
     } on ApiException catch (error) {
       message = error.message;

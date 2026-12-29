@@ -33,7 +33,7 @@ mixin FormSending<T extends ConsumerStatefulWidget> on ConsumerState<T> {
 
   void refuse(Map<String, String> fields) => setState(
     () => error = ApiException(
-      'Vérifie les champs signalés.',
+      'Certaines informations sont à corriger.',
       status: 400,
       fields: fields,
     ),
@@ -196,7 +196,7 @@ class _ResetPageState extends ConsumerState<ResetPage> with FormSending {
       BackHeader(
         'Mot de passe oublié',
         onBack: () => goBack(context, '/login'),
-        subtitle: 'Un code te permettra d’en choisir un nouveau.',
+        subtitle: 'Reçois un code par e-mail pour en choisir un nouveau.',
       ),
       const SizedBox(height: 24),
       if (error != null) ...[

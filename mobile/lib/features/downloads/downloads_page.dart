@@ -40,8 +40,7 @@ class DownloadsPage extends ConsumerWidget {
         const SizedBox(height: 18),
         if (member == null) ...[
           const InfoPanel(
-            'Connecte-toi pour télécharger des chants et retrouver ceux de ce '
-            'téléphone.',
+            'Connecte-toi pour télécharger des chants et les écouter sans Internet.',
           ),
           const SizedBox(height: 18),
           AppButton(
@@ -95,8 +94,7 @@ class DownloadsPage extends ConsumerWidget {
       const SizedBox(height: 22),
       if (works.isEmpty)
         Text(
-          'Aucun chant téléchargé. Ouvre un chant et touche « Télécharger » : '
-          'tu pourras l’écouter sans Internet.',
+          'Aucun téléchargement. Télécharge tes chants pour les écouter sans Internet.',
           style: body(15, 400, AppColors.textSoft),
         ),
       if (current.isNotEmpty) ...[
@@ -110,12 +108,21 @@ class DownloadsPage extends ConsumerWidget {
         Text('Disponibles', style: body(18, 700)),
         const SizedBox(height: 6),
         for (final (work, items) in ready)
-          _SongLine(work, items, queue.blocked, key: ValueKey(work)),
+          _SongLine(
+            work,
+            items,
+            queue.blocked,
+            among: [for (final (id, _) in ready) id],
+            key: ValueKey(work),
+          ),
         const SizedBox(height: 18),
       ],
       if (works.isNotEmpty)
-        LinkButton('Tout effacer du téléphone', () async {
-          if (await confirmErase(context, 'Effacer tous les chants ?')) {
+        LinkButton('Tout supprimer', () async {
+          if (await confirmErase(
+            context,
+            'Supprimer tous les téléchargements ?',
+          )) {
             await ref.read(downloadsProvider.notifier).removeAll();
           }
         }),
@@ -124,7 +131,16 @@ class DownloadsPage extends ConsumerWidget {
 }
 
 class _SongLine extends ConsumerWidget {
-  const _SongLine(this.id, this.items, this.blocked, {super.key});
+  const _SongLine(
+    this.id,
+    this.items,
+    this.blocked, {
+    super.key,
+    this.among = const [],
+  });
+
+  /// Les chants à enchaîner dans le lecteur.
+  final List<String> among;
 
   final String id;
   final List<Download> items;
@@ -151,7 +167,10 @@ class _SongLine extends ConsumerWidget {
         Expanded(
           child: InkWell(
             borderRadius: BorderRadius.circular(12),
-            onTap: () => openPage(context, '/song/$id'),
+            onTap: () {
+              ref.read(playerProvider.notifier).offer(among);
+              openPage(context, '/song/$id');
+            },
             child: Padding(
               padding: const EdgeInsets.symmetric(vertical: 7),
               child: Row(

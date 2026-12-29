@@ -6,6 +6,8 @@ import '../../app.dart';
 import '../../core/theme.dart';
 import '../../core/widgets.dart';
 import '../auth/session.dart';
+import '../lists/lists_pages.dart';
+import '../profile/more_menu.dart';
 import '../update/update_panel.dart';
 import 'repository.dart';
 import 'work_widgets.dart';
@@ -30,10 +32,17 @@ class HomePage extends ConsumerWidget {
       wood: 300,
       onRefresh: () => refreshSongs(context, ref),
       children: [
-        const SizedBox(height: 20),
-        Text(
-          member == null ? 'Bienvenue' : 'Bonjour ${member.firstName}',
-          style: body(15, 500, AppColors.textOnWood),
+        const SizedBox(height: 8),
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                member == null ? 'Bienvenue' : 'Bonjour ${member.firstName}',
+                style: body(15, 500, AppColors.textOnWood),
+              ),
+            ),
+            const MoreMenu(),
+          ],
         ),
         const SizedBox(height: 2),
         Text('Que chantons-nous ?', style: title(30)),
@@ -71,6 +80,7 @@ class HomePage extends ConsumerWidget {
         ),
         const SizedBox(height: 24),
         const UpdatePanel(),
+        const HomeLists(),
         if (member == null) ...[
           Panel(
             child: Column(
@@ -79,8 +89,7 @@ class HomePage extends ConsumerWidget {
                 Text('Rejoins la chorale', style: title(21)),
                 const SizedBox(height: 6),
                 Text(
-                  'Tu peux écouter et lire sans compte. Avec un compte, tu '
-                  'pourras aussi télécharger les chants.',
+                  'Crée un compte pour télécharger les chants et préparer tes playlists.',
                   style: body(14, 400, AppColors.textSoft),
                 ),
                 const SizedBox(height: 14),
@@ -129,64 +138,72 @@ class LibraryPage extends ConsumerStatefulWidget {
 }
 
 class _LibraryPageState extends ConsumerState<LibraryPage> {
-  String? _category;
+  static const _playlists = 'playlists';
+  static const _events = 'événements';
+
+  /// Une catégorie de chants, les playlists, les événements, ou tout.
+  String? _choice;
 
   @override
   Widget build(BuildContext context) {
     final categories = ref.watch(categoriesProvider).value ?? const [];
+    final lists = _choice == _playlists || _choice == _events;
     final query = (
       search: '',
       kind: null,
       voice: null,
-      category: _category,
+      category: lists ? null : _choice,
       recent: false,
     );
     return LoadMoreOnScroll(
       query,
       child: AppPage(
-        onRefresh: () => refreshSongs(context, ref),
+        onRefresh: () =>
+            lists ? refreshLists(context, ref) : refreshSongs(context, ref),
         children: [
           const SizedBox(height: 20),
-          Row(
-            children: [
-              Expanded(child: Text('Bibliothèque', style: title(28))),
-              RoundButton(
-                'list',
-                'Playlists',
-                () => openPage(context, '/lists'),
-                background: AppColors.surfaceHigh,
-              ),
-              const SizedBox(width: 10),
-              RoundButton(
-                'dl',
-                'Téléchargements',
-                () => openPage(context, '/downloads'),
-                background: AppColors.surfaceHigh,
-              ),
-            ],
+          TabHeader(
+            'Bibliothèque',
+            action: RoundButton(
+              'dl',
+              'Téléchargements',
+              () => openPage(context, '/downloads'),
+            ),
           ),
           const SizedBox(height: 18),
           ChoiceStrip([
             ChoiceButton(
               'Tout',
-              _category == null,
-              () => setState(() => _category = null),
+              _choice == null,
+              () => setState(() => _choice = null),
             ),
+            for (final (name, choice) in [
+              ('Playlists', _playlists),
+              ('Événements', _events),
+            ])
+              ChoiceButton(
+                name,
+                _choice == choice,
+                () => setState(() => _choice = choice),
+              ),
             for (final category in categories)
               ChoiceButton(
                 category.label,
-                category.id == _category,
-                () => setState(() => _category = category.id),
+                category.id == _choice,
+                () => setState(() => _choice = category.id),
               ),
           ]),
           const SizedBox(height: 18),
-          WorkResults(
-            query,
-            countLabel: countSongs,
-            empty: _category == null
-                ? 'Aucun chant pour le moment.'
-                : 'Aucun chant dans cette catégorie.',
-          ),
+          if (lists)
+            ListsView(events: _choice == _events)
+          else
+            WorkResults(
+              query,
+              countLabel: countSongs,
+              empty: _choice == null
+                  ? 'Aucun chant pour le moment.'
+                  : 'Aucun chant dans cette catégorie.',
+            ),
         ],
       ),
     );

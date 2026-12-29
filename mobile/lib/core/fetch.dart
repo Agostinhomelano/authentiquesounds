@@ -21,6 +21,11 @@ class FetchJob {
 /// Un serveur muet aussi longtemps est considéré comme coupé.
 const _silence = Duration(seconds: 30);
 
+/// Copie d'une partition ouverte sans être téléchargée, dans le dossier que le
+/// téléphone vide tout seul quand il manque de place.
+File viewedFile(String sha256) =>
+    File('${Directory.systemTemp.path}/partition-$sha256');
+
 /// Amène un fichier du serveur dans [part], en reprenant là où il en était,
 /// puis contrôle son empreinte. `done` : il est entier et juste. Ni `done` ni
 /// `problem` : arrêté. Une coupure lève une [ApiException] ou une erreur de
@@ -47,7 +52,7 @@ Future<({bool done, String? problem})> fetchFile(
   }
   if (from < size) {
     if (size - from > await room()) {
-      return failed('Plus assez de place sur le téléphone');
+      return failed('Espace insuffisant sur le téléphone');
     }
     if (job.stopped) return stopped;
     final response = await api.open(url, {
@@ -59,7 +64,7 @@ Future<({bool done, String? problem})> fetchFile(
     try {
       if (job.stopped) return stopped;
       if (response.statusCode == 404) {
-        return failed('Ce fichier n’existe plus');
+        return failed('Ce fichier n’est plus disponible');
       }
       final whole = response.statusCode == 200;
       // Un Wi-Fi public peut répondre sa propre page : ce n'est pas notre
@@ -109,7 +114,7 @@ Future<({bool done, String? problem})> fetchFile(
     } on FileSystemException {
       // Le prochain essai le remplacera.
     }
-    return failed('Fichier abîmé pendant le transfert');
+    return failed('Le téléchargement a échoué. Réessaie.');
   }
   return (done: true, problem: null);
 }

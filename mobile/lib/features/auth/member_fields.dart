@@ -203,7 +203,6 @@ mixin MemberFields<T extends ConsumerStatefulWidget> on FormSending<T> {
           flock = choice;
           community = null;
         },
-        noneLabel: 'Toutes les bergeries',
       ),
     ],
     _gap,

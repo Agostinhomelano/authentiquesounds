@@ -157,9 +157,9 @@ class UpdateController extends Notifier<AppUpdate> {
         await device.install(part.path);
       }
     } on PlatformException {
-      problem = 'Android n’a pas pu ouvrir l’installation.';
+      problem = 'L’installation n’a pas pu démarrer. Réessaie.';
     } on FileSystemException {
-      problem = 'Le téléphone n’a pas pu écrire le fichier.';
+      problem = 'La mise à jour a échoué. Réessaie.';
     } on Exception catch (error) {
       if (error is! ApiException &&
           error is! http.ClientException &&
@@ -168,7 +168,7 @@ class UpdateController extends Notifier<AppUpdate> {
         rethrow;
       }
       if (!job.stopped) {
-        problem = 'Connexion coupée. Ce qui est déjà arrivé est gardé.';
+        problem = 'Connexion interrompue. Réessaie pour continuer.';
       }
     } finally {
       _job = null;

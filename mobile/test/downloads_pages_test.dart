@@ -1,10 +1,7 @@
 import 'dart:convert';
-import 'dart:io';
-import 'dart:ui' as ui;
 
 import 'package:authentic_sounds/core/device.dart';
 import 'package:authentic_sounds/features/downloads/downloads.dart';
-import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -78,23 +75,6 @@ void main() {
   }
 
   /// CAPTURES=1 garde une image de l'écran dans build/captures.
-  Future<void> capture(WidgetTester tester, String name) async {
-    if (!const bool.fromEnvironment('CAPTURES')) return;
-    await tester.runAsync(() async {
-      await Future<void>.delayed(const Duration(milliseconds: 300));
-    });
-    await tester.pumpAndSettle();
-    await tester.runAsync(() async {
-      final layer =
-          tester.binding.renderViews.single.debugLayer! as OffsetLayer;
-      final image = await layer.toImage(Offset.zero & tester.view.physicalSize);
-      final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
-      File('build/captures/$name.png')
-        ..createSync(recursive: true)
-        ..writeAsBytesSync(bytes!.buffer.asUint8List());
-    });
-  }
-
   testWidgets('fiche : une voix, puis toutes, avec leur taille', (
     tester,
   ) async {
@@ -142,17 +122,17 @@ void main() {
       'remove alto',
       'remove full',
     ]);
-    await tap(tester, find.text('Changer dans les paramètres'));
+    await tap(tester, find.text('Modifier ce réglage'));
     expect(find.text('Wi-Fi uniquement'), findsOneWidget);
   });
 
   testWidgets('un refus s’affiche dans le choix des voix', (tester) async {
     await start(tester, []);
-    downloads.refusal = 'Le téléphone n’a pas assez de place.';
+    downloads.refusal = 'Espace insuffisant.';
     await tap(tester, find.text('Grâce infinie'));
     await tap(tester, find.text('Télécharger'));
     await tap(tester, find.byTooltip('Télécharger Alto'));
-    expect(find.text('Le téléphone n’a pas assez de place.'), findsOneWidget);
+    expect(find.text('Espace insuffisant.'), findsOneWidget);
   });
 
   final mixed = [
@@ -169,21 +149,35 @@ void main() {
 
   testWidgets('page Téléchargements, hors ligne', (tester) async {
     await start(tester, mixed, blocked: Blocked.offline);
-    expect(find.textContaining('Hors ligne'), findsNothing);
+    expect(find.text('Tu n’es plus connecté.'), findsNothing);
     await tap(tester, find.text('Bibliothèque'));
+    // Une coupure d'un instant ne dit rien.
     device.changes.add(Network.none);
+    await tester.pump(const Duration(seconds: 1));
+    device.changes.add(Network.mobile);
+    await tester.pump(const Duration(seconds: 3));
+    expect(find.text('Tu n’es plus connecté.'), findsNothing);
+    device.changes.add(Network.none);
+    await tester.pump(const Duration(milliseconds: 100));
+    await tester.pump(const Duration(seconds: 2));
     await tester.pumpAndSettle();
-    const line = 'Hors ligne. Ton chant téléchargé reste disponible.';
-    expect(find.text(line), findsOneWidget);
+    expect(find.text('Tu n’es plus connecté.'), findsOneWidget);
+    await capture(tester, 'plus-connecte');
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
+    expect(find.text('Tu n’es plus connecté.'), findsNothing);
     await capture(tester, 'bibliotheque');
     await tap(tester, find.byTooltip('Téléchargements'));
     await capture(tester, 'telechargements');
     expect(find.text('2 fichiers · 9,6 Mo'), findsOneWidget);
     expect(find.text('12,7 Mo utilisés'), findsOneWidget);
-    expect(find.text('En attente du réseau · 3,1 sur 4,8 Mo'), findsOneWidget);
+    expect(
+      find.text('En attente de connexion · 3,1 sur 4,8 Mo'),
+      findsOneWidget,
+    );
     await tap(tester, find.byTooltip('Mettre en pause : Chantez au Seigneur'));
     await tap(tester, find.byTooltip('Réessayer : Source de vie'));
-    await tap(tester, find.text('Tout effacer du téléphone'));
+    await tap(tester, find.text('Tout supprimer'));
     await tap(tester, find.text('Effacer'));
     expect(downloads.orders, ['pause b', 'resume c', 'removeAll']);
     await tap(
@@ -195,7 +189,7 @@ void main() {
     await tester.pumpAndSettle();
     device.changes.add(Network.wifi);
     await tester.pumpAndSettle();
-    expect(find.textContaining('Hors ligne'), findsNothing);
+    expect(find.text('Tu n’es plus connecté.'), findsNothing);
   });
 
   testWidgets('téléchargé : un signe dans les listes et sur la fiche', (
@@ -210,7 +204,8 @@ void main() {
     await capture(tester, 'accueil-telecharges');
     await tap(tester, find.text('Chantez au Seigneur'));
     // Le bouton, et la voix.
-    expect(find.text('Téléchargé'), findsNWidgets(2));
+    expect(find.text('Téléchargé'), findsOneWidget);
+    expect(find.text('Audio téléchargé'), findsOneWidget);
     await capture(tester, 'fiche-telechargee');
     await tap(tester, find.byTooltip('Retour'));
     await tap(tester, find.text('Grâce infinie'));
@@ -220,16 +215,15 @@ void main() {
 
   testWidgets('paramètres : Wi-Fi et espace', (tester) async {
     await start(tester, []);
-    await tap(tester, find.text('Profil'));
-    await tap(tester, find.text('Paramètres'));
+    await openMenu(tester, 'Paramètres');
     await capture(tester, 'parametres');
     // Au départ, les données mobiles servent aussi.
+    expect(find.text('Wi-Fi et données mobiles autorisés'), findsOneWidget);
+    await tap(tester, find.byType(Switch));
     expect(
-      find.text('Le forfait mobile peut servir à télécharger'),
+      find.text('Les données mobiles ne sont pas utilisées'),
       findsOneWidget,
     );
-    await tap(tester, find.byType(Switch));
-    expect(find.text('Économise le forfait mobile'), findsOneWidget);
     await tap(tester, find.text('2 Go'));
     await tap(tester, find.text('5 Go'));
     expect(find.text('5 Go'), findsOneWidget);
@@ -240,11 +234,12 @@ void main() {
   ) async {
     await start(tester, mixed, account: false);
     device.changes.add(Network.none);
+    await tester.pump(const Duration(milliseconds: 100));
+    await tester.pump(const Duration(seconds: 2));
     await tester.pumpAndSettle();
-    expect(
-      find.text('Hors ligne. Les paroles restent disponibles.'),
-      findsOneWidget,
-    );
+    expect(find.text('Tu n’es plus connecté.'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
     await tap(tester, find.text('Bibliothèque'));
     await tap(tester, find.byTooltip('Téléchargements'));
     expect(find.text('Disponibles'), findsNothing);

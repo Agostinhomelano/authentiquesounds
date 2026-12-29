@@ -3,8 +3,10 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/api.dart';
+import '../../core/device.dart';
 import '../downloads/downloads.dart';
 import '../library/models.dart';
+import '../library/repository.dart';
 import 'sound.dart';
 
 /// Ce qui est dans le lecteur : un chant, une version et une voix.
@@ -72,6 +74,71 @@ class PlayerController extends Notifier<Playback?> {
   /// Où reprendre après une coupure.
   Duration _resume = Duration.zero;
 
+  /// Les chants de la liste d'où vient le dernier chant ouvert, dans l'ordre.
+  List<String> _offered = const [];
+
+  /// Les chants à enchaîner. Contient toujours celui du lecteur.
+  List<String> _queue = const [];
+
+  /// Une liste (bibliothèque, playlist, recherche…) dont on ouvre un chant.
+  void offer(Iterable<String> songs) => _offered = songs.toList();
+
+  int get _place => _queue.indexOf(state?.work.id ?? '');
+  bool get hasNext => _place >= 0 && _place < _queue.length - 1;
+  bool get hasPrevious => _place > 0;
+
+  Future<void> next() async {
+    if (hasNext) await _go(_queue.sublist(_place + 1));
+  }
+
+  /// Revient au début du chant, ou au chant d'avant si on vient de commencer.
+  Future<void> previous() async {
+    if (hasPrevious && _sound.position < const Duration(seconds: 3)) {
+      await _go(_queue.sublist(0, _place).reversed);
+    } else {
+      await seek(Duration.zero);
+    }
+  }
+
+  /// Joue le premier de ces chants qui peut s'écouter.
+  Future<void> _go(Iterable<String> songs, {bool alone = false}) async {
+    final (load, voice) = (_load, state?.audio.voice);
+    final offline = ref.read(networkProvider).value == Network.none;
+    Playback? missing;
+    for (final id in songs) {
+      final work = await ref.read(libraryProvider).work(id);
+      if (load != _load || !ref.mounted) return;
+      final found = work == null ? null : _pick(work, voice);
+      if (found == null) continue;
+      if (offline) {
+        final kept = await ref.read(keptAudioProvider)(found.audio.id);
+        if (load != _load || !ref.mounted) return;
+        if (kept == null) {
+          missing ??= found;
+          continue;
+        }
+      }
+      return _start(found, Duration.zero, play: true);
+    }
+    // Rien d'écoutable sans Internet : après un appui, le lecteur le dit.
+    if (missing != null && !alone) {
+      await _start(missing, Duration.zero, play: true);
+    }
+  }
+
+  /// La même voix si elle existe, sinon le chœur complet, sinon la première.
+  static Playback? _pick(WorkDetail work, String? voice) {
+    for (final wanted in [?voice, 'FULL', null]) {
+      for (final version in work.versions) {
+        final audio = wanted == null
+            ? version.audios.firstOrNull
+            : version.find('AUDIO', wanted);
+        if (audio != null) return Playback(work, version, audio);
+      }
+    }
+    return null;
+  }
+
   @override
   Playback? build() {
     _sound = ref.watch(soundProvider);
@@ -97,18 +164,23 @@ class PlayerController extends Notifier<Playback?> {
 
   void _onState(SoundState sound) {
     final now = state;
+    var ended = false;
     // Pendant un chargement, le module parle encore de l'ancien audio.
     if (now == null || now.failed || !_ready) return;
     if (sound.finished && sound.playing && !now.finished) {
       // À la fin, le module se croit encore en lecture. Une seule fois : en
       // réécoutant, il annonce encore « terminé » pendant un instant.
       unawaited(_sound.pause());
+      ended = true;
     }
     state = now.copy(
       playing: sound.playing && !sound.finished,
       loading: sound.loading,
       finished: sound.finished,
     );
+    if (ended && hasNext) {
+      unawaited(_go(_queue.sublist(_place + 1), alone: true));
+    }
   }
 
   void _fail() {
@@ -141,7 +213,9 @@ class PlayerController extends Notifier<Playback?> {
   /// Écoute une voix. Si elle est déjà dans le lecteur, elle continue.
   Future<void> open(WorkDetail work, Version version, Resource audio) async {
     final now = state;
+    _queue = _offered.contains(work.id) ? _offered : [work.id];
     if (now != null && now.audio.id == audio.id && !now.failed) {
+      state = now.copy();
       if (!now.playing && !now.loading) await toggle();
       return;
     }

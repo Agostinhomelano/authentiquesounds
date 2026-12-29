@@ -1,5 +1,6 @@
 package cd.enaa.authentic_sounds
 
+import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
@@ -8,10 +9,13 @@ import android.graphics.pdf.PdfRenderer
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
+import android.os.Build
+import android.os.Environment
 import android.os.Handler
 import android.os.Looper
 import android.os.ParcelFileDescriptor
 import android.os.StatFs
+import android.provider.MediaStore
 import androidx.core.content.FileProvider
 import androidx.core.content.pm.PackageInfoCompat
 import io.flutter.embedding.engine.plugins.FlutterPlugin
@@ -55,6 +59,11 @@ class DevicePlugin : FlutterPlugin, EventChannel.StreamHandler {
                         "picture" -> open(call.argument("path")!!) {
                             draw(it, call.argument("page")!!, call.argument("width")!!)
                         }
+                        "save" -> save(
+                            File(call.argument<String>("path")!!),
+                            call.argument("name")!!,
+                            call.argument("mime")!!,
+                        )
                         else -> null
                     }
                 }
@@ -108,6 +117,49 @@ class DevicePlugin : FlutterPlugin, EventChannel.StreamHandler {
             Intent(Intent.ACTION_VIEW)
                 .setDataAndType(file, "application/vnd.android.package-archive")
                 .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK),
+        )
+    }
+
+    /**
+     * Copie un fichier dans les Téléchargements du téléphone. Rend faux sur un Android d'avant
+     * 2019 : il faudrait un droit sur tous les fichiers, on ouvre plutôt le partage.
+     */
+    private fun save(file: File, name: String, mime: String): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            share(file, name, mime)
+            return false
+        }
+        val resolver = context.contentResolver
+        val values = ContentValues().apply {
+            put(MediaStore.MediaColumns.DISPLAY_NAME, name)
+            put(MediaStore.MediaColumns.MIME_TYPE, mime)
+            put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
+            put(MediaStore.MediaColumns.IS_PENDING, 1)
+        }
+        val place = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)!!
+        try {
+            resolver.openOutputStream(place)!!.use { out -> file.inputStream().use { it.copyTo(out) } }
+            // Visible seulement une fois entier.
+            values.clear()
+            values.put(MediaStore.MediaColumns.IS_PENDING, 0)
+            resolver.update(place, values, null, null)
+        } catch (error: Exception) {
+            resolver.delete(place, null, null)
+            throw error
+        }
+        return true
+    }
+
+    private fun share(file: File, name: String, mime: String) {
+        val copy = File(File(context.cacheDir, "shared").apply { mkdirs() }, name)
+        file.copyTo(copy, overwrite = true)
+        val address = FileProvider.getUriForFile(context, "${context.packageName}.updates", copy)
+        val send = Intent(Intent.ACTION_SEND)
+            .setType(mime)
+            .putExtra(Intent.EXTRA_STREAM, address)
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        context.startActivity(
+            Intent.createChooser(send, null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
         )
     }
 

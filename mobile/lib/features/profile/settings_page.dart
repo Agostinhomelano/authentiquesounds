@@ -1,9 +1,11 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../app.dart';
 import '../../core/theme.dart';
 import '../../core/widgets.dart';
+import '../auth/session.dart';
 import '../downloads/downloads.dart';
 import '../update/update_panel.dart';
 
@@ -25,10 +27,11 @@ class SettingsPage extends ConsumerWidget {
         (q) => (wifiOnly: q.wifiOnly, limit: q.limit, used: q.used),
       ),
     );
+    final member = ref.watch(sessionProvider).member;
     final downloads = ref.read(downloadsProvider.notifier);
     return AppPage(
       children: [
-        BackHeader('Paramètres', onBack: () => goBack(context, '/profile')),
+        BackHeader('Paramètres', onBack: () => goBack(context)),
         const SizedBox(height: 18),
         Panel(
           child: Column(
@@ -46,8 +49,8 @@ class SettingsPage extends ConsumerWidget {
                           Text('Wi-Fi uniquement', style: body(15.5, 600)),
                           Text(
                             wifiOnly
-                                ? 'Économise le forfait mobile'
-                                : 'Le forfait mobile peut servir à télécharger',
+                                ? 'Les données mobiles ne sont pas utilisées'
+                                : 'Wi-Fi et données mobiles autorisés',
                             style: body(13, 400, AppColors.textSoft),
                           ),
                         ],
@@ -65,17 +68,82 @@ class SettingsPage extends ConsumerWidget {
                 options: _limits,
                 textOf: formatSize,
                 onChanged: (bytes) => downloads.setLimit(bytes!),
-                hint:
-                    '${formatSize(used)} utilisés. Baisser la limite '
-                    'n’efface aucun chant.',
+                hint: '${formatSize(used)} utilisés',
               ),
             ],
           ),
         ),
         const SizedBox(height: 18),
+        if (member != null) ...[
+          _Links('Compte', [
+            (
+              'lock',
+              'Changer mon mot de passe',
+              () => openPage(context, '/account/password'),
+            ),
+            (
+              'out',
+              'Se déconnecter',
+              () async {
+                await ref.read(sessionProvider.notifier).logout();
+                if (context.mounted) context.go('/home');
+              },
+            ),
+          ]),
+          const SizedBox(height: 18),
+        ],
+        if (member?.isAdministrator ?? false) ...[
+          _Links('Administration', [
+            (
+              'church',
+              'Structures de l’Église',
+              () => openPage(context, '/structures'),
+            ),
+            (
+              'text',
+              'Paroles corrigées',
+              () => openPage(context, '/lyrics-changes'),
+            ),
+          ]),
+          const SizedBox(height: 18),
+        ],
         const UpdatePanel(),
         const VersionPanel(),
       ],
     );
   }
+}
+
+/// Un groupe de lignes à toucher.
+class _Links extends StatelessWidget {
+  const _Links(this.name, this.lines);
+
+  final String name;
+  final List<(String icon, String label, VoidCallback onTap)> lines;
+
+  @override
+  Widget build(BuildContext context) => Panel(
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(name, style: body(16, 700, AppColors.amber)),
+        const SizedBox(height: 4),
+        for (final (icon, label, onTap) in lines)
+          InkWell(
+            borderRadius: BorderRadius.circular(10),
+            onTap: onTap,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 13),
+              child: Row(
+                spacing: 13,
+                children: [
+                  AppIcon(icon, size: 20, color: AppColors.honey),
+                  Expanded(child: Text(label, style: body(15.5, 500))),
+                ],
+              ),
+            ),
+          ),
+      ],
+    ),
+  );
 }

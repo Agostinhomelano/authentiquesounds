@@ -105,7 +105,7 @@ class _LyricsPageState extends ConsumerState<LyricsPage> {
         else if (work == null)
           const Center(child: CircularProgressIndicator())
         else if (!ready)
-          const InfoPanel('Ces paroles ne sont plus publiées.')
+          const InfoPanel('Ces paroles ne sont plus disponibles.')
         else ...[
           if (copy != null && lyrics != null) ...[
             ChoiceStrip([
@@ -115,7 +115,7 @@ class _LyricsPageState extends ConsumerState<LyricsPage> {
                 () => setState(() => _common = false),
               ),
               ChoiceButton(
-                'Version de tous',
+                'Version officielle',
                 _common,
                 () => setState(() => _common = true),
               ),
@@ -200,7 +200,7 @@ class _LyricsPageState extends ConsumerState<LyricsPage> {
                   .read(myLyricsProvider.notifier)
                   .remove(widget.versionId);
               if (!context.mounted) return;
-              showMessage(context, 'Ta version est supprimée.');
+              showMessage(context, 'Version supprimée.');
               if (lyrics == null) goBack(context, '/song/${widget.songId}');
             }),
         ],
@@ -222,21 +222,17 @@ class _LyricsPageState extends ConsumerState<LyricsPage> {
       song: work.title,
       text: text,
       translation: translation,
-      note: forAll
-          ? 'L’administrateur voit toutes les corrections.'
-          : 'Les autres membres ne voient pas ta version. L’administrateur la '
-                'voit, et peut la proposer à tous.',
       actions: [
         if (forAll && lyrics != null)
           (
-            label: 'Enregistrer pour tout le monde',
-            done: 'Paroles corrigées pour tout le monde.',
+            label: 'Enregistrer pour tous',
+            done: 'Paroles mises à jour pour tous.',
             save: (text, translation) =>
                 mine.saveForAll(version, lyrics, text, translation),
           ),
         (
-          label: 'Enregistrer pour moi seul',
-          done: 'Ta version est enregistrée.',
+          label: forAll ? 'Enregistrer pour moi' : 'Enregistrer',
+          done: 'Paroles enregistrées.',
           save: (text, translation) async {
             await mine.save(version, text, translation);
             if (mounted) setState(() => _common = false);

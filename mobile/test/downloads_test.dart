@@ -295,7 +295,7 @@ void main() {
     server.corrupt = true;
     await add(['a']);
     await until(() => item('a').status == DownloadStatus.failed);
-    expect(item('a').problem, contains('abîmé'));
+    expect(item('a').problem, contains('a échoué'));
     expect(downloads.files('a'), null);
     expect(folder.listSync(), isEmpty);
     server.corrupt = false;
@@ -345,12 +345,12 @@ void main() {
     );
     await downloads.setLimit(500000);
     await add(['a', 'b']);
-    await expectLater(add(['c']), refused('il reste 0,1 Mo sur les 0,5 Mo'));
+    await expectLater(add(['c']), refused('Limite de téléchargement atteinte'));
     expect(now().of('c'), isEmpty);
     await done('b');
     await downloads.setLimit(2000000000);
     device.free = 100100000; // 100 Mo restent toujours au téléphone
-    await expectLater(add(['c']), refused('pas assez de place'));
+    await expectLater(add(['c']), refused('Espace insuffisant'));
     device.free = 1000000000;
     await add(['c']);
     await done('c');
@@ -435,7 +435,7 @@ void main() {
     server.files.remove('b');
     await downloads.add('w1', [gone]);
     await until(() => item('b').status == DownloadStatus.failed);
-    expect(item('b').problem, contains('n’existe plus'));
+    expect(item('b').problem, contains('n’est plus disponible'));
     await add(['c']);
     await done('c');
   });

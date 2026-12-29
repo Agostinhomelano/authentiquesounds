@@ -8,6 +8,7 @@ import '../../core/api.dart';
 import '../../core/theme.dart';
 import '../../core/widgets.dart';
 import '../downloads/download_widgets.dart';
+import '../player/player.dart';
 import 'covers.dart';
 import 'models.dart';
 import 'repository.dart';
@@ -22,9 +23,18 @@ Future<void> refreshSongs(BuildContext context, WidgetRef ref) async {
 }
 
 class WorkRow extends ConsumerWidget {
-  const WorkRow(this.work, {super.key, this.onTap, this.trailing});
+  const WorkRow(
+    this.work, {
+    super.key,
+    this.among = const [],
+    this.onTap,
+    this.trailing,
+  });
 
   final Work work;
+
+  /// La liste affichée : le lecteur enchaîne dans cet ordre.
+  final Iterable<Work> among;
 
   /// Sans rien, le chant s'ouvre.
   final VoidCallback? onTap;
@@ -35,7 +45,15 @@ class WorkRow extends ConsumerWidget {
     final kept = watchKept(ref, work.files);
     return InkWell(
       borderRadius: BorderRadius.circular(12),
-      onTap: onTap ?? () => openPage(context, '/song/${work.id}'),
+      onTap:
+          onTap ??
+          () {
+            ref.read(playerProvider.notifier).offer([
+              for (final song in among)
+                if (song.audio.isNotEmpty) song.id,
+            ]);
+            openPage(context, '/song/${work.id}');
+          },
       child: Padding(
         padding: const EdgeInsets.symmetric(vertical: 7),
         child: Row(
@@ -97,14 +115,14 @@ class WorkResults extends ConsumerWidget {
     this.limit,
     this.countLabel,
     this.empty = 'Aucun chant pour le moment.',
-    this.rowOf = WorkRow.new,
+    this.rowOf,
   });
 
   final WorkQuery query;
   final int? limit;
   final String Function(int total)? countLabel;
   final String empty;
-  final Widget Function(Work work) rowOf;
+  final Widget Function(Work work)? rowOf;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -142,7 +160,8 @@ class WorkResults extends ConsumerWidget {
             padding: const EdgeInsets.symmetric(vertical: 24),
             child: Text(empty, style: body(15, 400, AppColors.textSoft)),
           ),
-        for (final work in works) rowOf(work),
+        for (final work in works)
+          rowOf?.call(work) ?? WorkRow(work, among: works),
         if (limit == null && data.more)
           Padding(
             padding: const EdgeInsets.all(20),

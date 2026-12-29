@@ -59,7 +59,7 @@
                 <action android:name="android.intent.action.MEDIA_BUTTON"/>
             </intent-filter>
         </receiver>
-        <!-- Prête le fichier de mise à jour à l'installateur d'Android, et rien d'autre. -->
+        <!-- Prête une mise à jour à l'installateur, ou une partition que l'usager partage. -->
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.updates"

@@ -50,7 +50,7 @@ class CoverStore {
       throw ApiException.offline;
     }
     if (response.statusCode != 200) {
-      throw ApiException('Image introuvable.', status: response.statusCode);
+      throw ApiException('Image indisponible.', status: response.statusCode);
     }
     if (file != null) await _keep(file, bytes);
     return bytes;
@@ -188,7 +188,7 @@ class _CoverSheetState extends ConsumerState<_CoverSheet> with FormSending {
           // L'image est changée. Elle s'affichera à la prochaine mise à jour.
         }
         if (!mounted) return;
-        showMessage(context, 'L’image du chant est changée.');
+        showMessage(context, 'Image mise à jour.');
         Navigator.pop(context);
       });
 
@@ -197,7 +197,7 @@ class _CoverSheetState extends ConsumerState<_CoverSheet> with FormSending {
     try {
       bytes = await ref.read(picturePickerProvider)();
     } on Exception {
-      throw const ApiException('Impossible d’ouvrir tes photos.', status: 0);
+      throw const ApiException('Impossible d’accéder à tes photos.', status: 0);
     }
     if (bytes == null) return false;
     await api.upload(path, bytes, 'image.jpg');
@@ -228,7 +228,7 @@ class _CoverSheetState extends ConsumerState<_CoverSheet> with FormSending {
           AppButton('Choisir une photo', busy: busy, onPressed: _choose),
           const SizedBox(height: 10),
           AppButton(
-            'Mettre la photo de la partition',
+            'Utiliser la partition comme image',
             icon: 'sheet',
             secondary: true,
             onPressed: busy ? null : _reset,

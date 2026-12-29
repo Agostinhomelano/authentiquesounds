@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/theme.dart';
 import '../../core/widgets.dart';
+import '../profile/more_menu.dart';
 import 'home_page.dart';
 import 'work_widgets.dart';
 
@@ -52,7 +53,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
       child: AppPage(
         children: [
           const SizedBox(height: 20),
-          Text('Recherche', style: title(28)),
+          const TabHeader('Recherche'),
           const SizedBox(height: 16),
           SearchField((search) => setState(() => _search = search)),
           const SizedBox(height: 20),
