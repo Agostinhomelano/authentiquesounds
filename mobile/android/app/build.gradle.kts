@@ -6,11 +6,32 @@ plugins {
     id("dev.flutter.flutter-gradle-plugin")
 }
 
-// http:// seulement si l'application est fabriquée pour un serveur d'essai en
-// http://. Avec un vrai serveur en https://, Android le refuse.
-val plainServer = (findProperty("dart-defines") as String?).orEmpty()
+val defines = (findProperty("dart-defines") as String?).orEmpty()
     .split(",").filter { it.isNotEmpty() }
-    .any { String(Base64.getDecoder().decode(it)).startsWith("API_URL=http://") }
+    .map { String(Base64.getDecoder().decode(it)) }
+
+// Le lecteur audio passe par Android : il lui faut les mêmes règles qu'à Dart.
+// http:// n'est permis qu'en développement, sans adresse https:// donnée.
+val authority = defines.firstOrNull { it.startsWith("SERVER_CA=") }?.substringAfter("=").orEmpty()
+val plainServer = defines.none { it.startsWith("API_URL=https://") }
+val networkRules = layout.buildDirectory.dir("generated/network/res").get().asFile
+networkRules.deleteRecursively()
+networkRules.resolve("xml").mkdirs()
+if (authority.isNotEmpty()) {
+    networkRules.resolve("raw").mkdirs()
+    networkRules.resolve("raw/server_ca.pem").writeBytes(Base64.getDecoder().decode(authority))
+}
+networkRules.resolve("xml/network_security.xml").writeText(
+    """<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <base-config cleartextTrafficPermitted="$plainServer">
+        <trust-anchors>
+            <certificates src="${if (authority.isEmpty()) "system" else "@raw/server_ca"}"/>
+        </trust-anchors>
+    </base-config>
+</network-security-config>
+""",
+)
 
 android {
     namespace = "cd.enaa.authentic_sounds"
@@ -36,6 +57,8 @@ android {
         versionName = flutter.versionName
         manifestPlaceholders["plainServer"] = plainServer.toString()
     }
+
+    sourceSets["main"].res.srcDir(networkRules)
 
     buildTypes {
         release {

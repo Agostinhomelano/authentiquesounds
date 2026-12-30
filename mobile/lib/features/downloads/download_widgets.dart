@@ -9,6 +9,7 @@ import '../../core/theme.dart';
 import '../../core/widgets.dart';
 import '../auth/session.dart';
 import '../library/models.dart';
+import '../lists/lists.dart';
 import 'downloads.dart';
 
 /// Où en sont plusieurs fichiers pris ensemble : une voix, ou tout un chant.
@@ -512,6 +513,13 @@ class _OfflineNoticeState extends ConsumerState<OfflineNotice> {
 
   @override
   Widget build(BuildContext context) {
+    ref.listen(
+      listsRefusedProvider,
+      (_, _) => showMessage(
+        context,
+        'Une modification de tes listes n’a pas pu être enregistrée.',
+      ),
+    );
     ref.listen(networkProvider, (before, now) {
       if (before?.value == now.value) return;
       _wait?.cancel();

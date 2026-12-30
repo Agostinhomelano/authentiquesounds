@@ -80,13 +80,15 @@ class VerifyEmailView(PublicAuthView):
     """Confirme l'adresse et ouvre la session."""
 
     @extend_schema(
-        request=serializers.CodeSerializer, responses={200: serializers.TokensSerializer}
+        request=serializers.VerifyEmailSerializer, responses={200: serializers.TokensSerializer}
     )
     def post(self, request):
-        user = services.verify_email(**validated(serializers.CodeSerializer, request))
+        data = validated(serializers.VerifyEmailSerializer, request)
+        device = data.pop("device")
+        user = services.verify_email(**data)
         if user is None:
             raise ValidationError({"code": BAD_CODE})
-        return Response(services.tokens_for(user))
+        return Response(services.tokens_for(user, device))
 
 
 class LoginView(PublicAuthView):
@@ -111,7 +113,7 @@ class LoginView(PublicAuthView):
                 detail="Confirme d'abord ton adresse e-mail.",
                 code="email_not_verified",
             )
-        return Response(services.tokens_for(user))
+        return Response(services.tokens_for(user, data["device"]))
 
     def _challenge(self, user):
         try:
@@ -151,12 +153,15 @@ class ConfirmResetView(PublicAuthView):
 
 
 class RefreshView(TokenRefreshView):
+    serializer_class = serializers.RefreshSerializer
     throttle_classes = [ScopedRateThrottle]
     throttle_scope = "auth"
 
 
 class LogoutView(TokenBlacklistView):
     """Annule le jeton de renouvellement de cet appareil."""
+
+    serializer_class = serializers.LogoutSerializer
 
 
 class MeView(APIView):
@@ -241,7 +246,7 @@ class ChangePasswordView(APIView):
             raise ValidationError({"current_password": "Mot de passe actuel incorrect."})
         serializers.check_password_strength(data["password"], request.user)
         services.set_password(request.user, data["password"])
-        return Response(services.tokens_for(request.user))
+        return Response(services.tokens_for(request.user, request.auth.get("device", "")))
 
 
 class UserPagination(PageNumberPagination):

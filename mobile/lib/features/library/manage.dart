@@ -13,6 +13,7 @@ import '../auth/session.dart';
 import '../downloads/download_widgets.dart';
 import '../downloads/downloads.dart';
 import '../player/player.dart';
+import 'cut_page.dart';
 import 'files.dart';
 import 'models.dart';
 import 'repository.dart';
@@ -409,6 +410,8 @@ class _ContentSheetState extends ConsumerState<_ContentSheet> with FormSending {
   /// Choisis ici. Rien n'est envoyé avant « Valider ».
   Voice? _voice;
   List<PickedFile> _files = const [];
+  ChosenSound? _sound;
+  bool _reading = false;
 
   /// Part déjà envoyée, de 0 à 1.
   double? _sent;
@@ -417,9 +420,21 @@ class _ContentSheetState extends ConsumerState<_ContentSheet> with FormSending {
   bool get _audio => _resource.kind == 'AUDIO';
   String get _path => 'resources/${_resource.id}/';
 
+  void _choose(ChosenSound sound) => setState(() {
+    _sound = sound;
+    _files = [sound.file];
+    error = null;
+  });
+
   Future<void> _pick() async {
+    setState(() => _reading = true);
     try {
-      final files = await pickContent(ref, audio: _audio);
+      if (_audio) {
+        final sound = await pickSound(context, ref);
+        if (sound != null && mounted) _choose(sound);
+        return;
+      }
+      final files = await pickContent(ref, audio: false);
       if (files.isEmpty || !mounted) return;
       setState(() {
         _files = files;
@@ -427,6 +442,8 @@ class _ContentSheetState extends ConsumerState<_ContentSheet> with FormSending {
       });
     } on ApiException catch (refused) {
       if (mounted) setState(() => error = refused);
+    } finally {
+      if (mounted) setState(() => _reading = false);
     }
   }
 
@@ -559,10 +576,14 @@ class _ContentSheetState extends ConsumerState<_ContentSheet> with FormSending {
                         : 'Choisir un autre fichier',
                     icon: _audio ? 'audio' : 'sheet',
                     secondary: true,
+                    busy: _reading,
                     onPressed: busy ? null : _pick,
                   ),
                 ],
-                if (_files.isNotEmpty) ...[
+                if (_sound case final sound?) ...[
+                  const SizedBox(height: 10),
+                  SoundChoice(sound, busy || _reading ? null : _choose),
+                ] else if (_files.isNotEmpty) ...[
                   const SizedBox(height: 10),
                   Text(
                     '${_files.map((file) => file.name).join(', ')} · '
@@ -578,7 +599,12 @@ class _ContentSheetState extends ConsumerState<_ContentSheet> with FormSending {
                 AppButton(
                   'Valider',
                   busy: busy,
-                  onPressed: _voice == null && _files.isEmpty ? null : _save,
+                  onPressed:
+                      _voice == null && _files.isEmpty ||
+                          _reading ||
+                          (_sound?.tooHeavy ?? false)
+                      ? null
+                      : _save,
                 ),
               ],
               const SizedBox(height: 10),

@@ -32,8 +32,9 @@ class LockScreen extends BaseAudioHandler {
   }
 
   void show(Playback? now, Duration position) {
-    _now = now;
-    if (now == null) {
+    // Au repos, un bouton de casque ne doit rien lancer.
+    _now = now?.resting ?? true ? null : now;
+    if (now == null || now.resting) {
       _shown = null;
       // « idle » retire la notification et arrête le service Android.
       playbackState.add(PlaybackState());
@@ -136,7 +137,7 @@ class LockScreen extends BaseAudioHandler {
   @override
   Future<void> skipToPrevious() async => _player?.previous();
   @override
-  Future<void> stop() async => _player?.close();
+  Future<void> stop() async => _player?.rest();
   @override
   Future<void> seek(Duration position) async => _player?.seek(position);
   @override

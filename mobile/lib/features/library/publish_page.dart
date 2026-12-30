@@ -1,5 +1,4 @@
 import 'dart:io' show File;
-import 'dart:math';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -8,31 +7,23 @@ import 'package:material_ui/material_ui.dart';
 import '../../app.dart';
 import '../../core/api.dart';
 import '../../core/device.dart';
+import '../../core/keys.dart';
+import '../../core/loading.dart';
 import '../../core/storage/database.dart';
+import '../../core/text.dart';
 import '../../core/theme.dart';
 import '../../core/widgets.dart';
 import '../auth/login_page.dart';
 import '../downloads/download_widgets.dart';
 import '../downloads/downloads.dart';
 import '../lists/list_sheets.dart';
+import 'cut_page.dart';
 import 'files.dart';
 import 'lyrics_editor.dart';
 import 'manage.dart';
 import 'models.dart';
 import 'repository.dart';
-
-/// Un numéro unique (UUID v4) : Django reconnaît un contenu déjà reçu.
-String _newKey() {
-  final random = Random.secure();
-  final bytes = List.generate(16, (_) => random.nextInt(256));
-  bytes[6] = bytes[6] & 0x0f | 0x40;
-  bytes[8] = bytes[8] & 0x3f | 0x80;
-  final hex = [for (final b in bytes) b.toRadixString(16).padLeft(2, '0')];
-  return [
-    for (final (from, to) in const [(0, 4), (4, 6), (6, 8), (8, 10), (10, 16)])
-      hex.sublist(from, to).join(),
-  ].join('-');
-}
+import 'work_widgets.dart';
 
 typedef _Lyrics = ({
   String text,
@@ -41,16 +32,33 @@ typedef _Lyrics = ({
   String translationLanguage,
 });
 
+/// Une version du chant : un autre enregistrement, une autre partition complète.
+class _Edition {
+  _Edition({this.id, this.label});
+
+  /// Vide tant que Django ne l'a pas créée.
+  String? id;
+
+  /// Vide : la première version d'un nouveau chant.
+  String? label;
+
+  String get name => label ?? 'Arrangement original';
+}
+
 /// Un contenu préparé : un audio, une partition ou des paroles.
 class _Item {
-  _Item(this.kind);
+  _Item(this.kind, this.edition);
 
   final String kind;
+  _Edition edition;
 
   /// Change avec le contenu : une clé ne sert qu'à un seul envoi.
-  String key = _newKey();
+  String key = newKey();
   Voice voice = Voice.main.first;
   List<PickedFile> files = const [];
+
+  /// L'audio et sa coupe, pour la reprendre.
+  ChosenSound? sound;
   _Lyrics? lyrics;
 
   /// Il est arrivé : on ne le renvoie plus.
@@ -75,9 +83,12 @@ class _Item {
 /// Ajoute un chant en trois temps : le chant, ses contenus, la vérification.
 /// Avec `work`, ajoute des contenus à un chant connu.
 class PublishPage extends ConsumerStatefulWidget {
-  const PublishPage({super.key, this.work});
+  const PublishPage({super.key, this.work, this.newVersion = false});
 
   final String? work;
+
+  /// Demande tout de suite le nom d'une autre version complète.
+  final bool newVersion;
 
   @override
   ConsumerState<PublishPage> createState() => _PublishPageState();
@@ -94,7 +105,10 @@ class _PublishPageState extends ConsumerState<PublishPage> with FormSending {
 
   /// Le chant complété, ou celui que le premier envoi vient de créer.
   late String? _work = widget.work;
-  String? _version;
+
+  /// Les versions du chant, connues ou à créer, et celle qu'on montre.
+  late var _editions = widget.work == null ? [_Edition()] : <_Edition>[];
+  _Edition? _shown;
 
   /// Chants au titre proche, écartés par la personne.
   List<String> _others = const [];
@@ -110,6 +124,8 @@ class _PublishPageState extends ConsumerState<PublishPage> with FormSending {
   int get _first => widget.work == null ? 0 : 1;
   bool get _started => _items.any((item) => item.done);
 
+  late bool _askName = widget.newVersion;
+
   @override
   void dispose() {
     for (final field in [_title, _author, _composer]) {
@@ -123,11 +139,27 @@ class _PublishPageState extends ConsumerState<PublishPage> with FormSending {
     error = null;
     // Le titre peut changer : la question se posera à nouveau.
     if (step == 0) {
-      _work = _version = null;
+      _work = null;
+      _forgetEditions();
       _unsure = false;
       _others = const [];
     }
   });
+
+  /// Le chant va peut-être changer : ses versions sont oubliées, sauf ce qui est
+  /// déjà préparé.
+  void _forgetEditions() {
+    for (final (index, edition) in [..._editions].indexed) {
+      if (edition.id == null) continue;
+      edition.id = null;
+      if (index == 0) {
+        edition.label = null;
+      } else if (!_items.any((item) => item.edition == edition)) {
+        _editions.remove(edition);
+      }
+    }
+    _shown = null;
+  }
 
   Future<void> _back() async {
     if (busy) return;
@@ -223,9 +255,55 @@ class _PublishPageState extends ConsumerState<PublishPage> with FormSending {
 
   // Ses contenus
 
-  Version? _versionOf(WorkDetail? work) =>
-      work?.versions.where((v) => v.id == _version).firstOrNull ??
-      work?.versions.firstOrNull;
+  /// Les versions connues du chant, puis celles qu'on lui ajoute.
+  List<_Edition> _editionsOf(WorkDetail? work) {
+    if (work != null && !_started) {
+      final first = _editions.where((e) => e.id == null && e.label == null);
+      // Ce qui était prêt pour un nouveau chant va dans la première version.
+      for (final edition in [...first]) {
+        edition
+          ..id = work.versions.first.id
+          ..label = work.versions.first.label;
+      }
+      final known = {for (final edition in _editions) edition.id};
+      _editions = [
+        for (final edition in _editions)
+          if (edition.id != null) edition,
+        for (final version in work.versions)
+          if (!known.contains(version.id))
+            _Edition(id: version.id, label: version.label),
+        for (final edition in _editions)
+          if (edition.id == null) edition,
+      ];
+    }
+    return _editions;
+  }
+
+  Version? _versionOf(WorkDetail? work, _Edition edition) => edition.id == null
+      ? null
+      : work?.versions.where((v) => v.id == edition.id).firstOrNull;
+
+  /// Donne un nom à une version, nouvelle si `edition` est vide.
+  Future<void> _nameEdition([_Edition? edition]) async {
+    final name = await showModalBottomSheet<String>(
+      context: context,
+      backgroundColor: AppColors.surface,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (_) => _EditionSheet(edition?.name ?? '', {
+        for (final other in _editions)
+          if (other != edition) normalize(other.name),
+      }),
+    );
+    if (name == null || !mounted) return;
+    setState(() {
+      if (edition != null) {
+        edition.label = name;
+      } else {
+        _editions.add(_shown = _Edition(label: name));
+      }
+    });
+  }
 
   /// Le chant a déjà ce contenu : il se remplace depuis « Modifier le chant ».
   bool _taken(Version? version, _Item item) =>
@@ -236,27 +314,47 @@ class _PublishPageState extends ConsumerState<PublishPage> with FormSending {
           ? version.lyrics != null
           : version.find(item.kind, item.voice.code) != null);
 
-  Future<void> _editFile(_Item item, Version? version) async {
+  /// « Version 2 », puis 3, 4… : le premier numéro libre.
+  _Edition _nextEdition() {
+    final used = {for (final edition in _editions) normalize(edition.name)};
+    var number = _editions.length + 1;
+    while (used.contains(normalize('Version $number'))) {
+      number++;
+    }
+    return _Edition(label: 'Version $number');
+  }
+
+  Future<void> _editFile(_Item item, WorkDetail? work) async {
     final used = {
-      if (version != null)
-        for (final resource in version.resources)
-          if (resource.kind == item.kind) resource.voice,
-      for (final other in _items)
-        if (other != item && other.kind == item.kind) other.voice.code,
+      for (final edition in _editions)
+        edition: {
+          for (final resource
+              in _versionOf(work, edition)?.resources ?? const <Resource>[])
+            if (resource.kind == item.kind) resource.voice,
+          for (final other in _items)
+            if (other != item &&
+                other.kind == item.kind &&
+                other.edition == edition)
+              other.voice.code,
+        },
     };
-    final chosen = await showModalBottomSheet<(Voice, List<PickedFile>)>(
+    final chosen = await showModalBottomSheet<_FileChoice>(
       context: context,
       backgroundColor: AppColors.surface,
       isScrollControlled: true,
       showDragHandle: true,
-      builder: (_) => _FileSheet(item, used),
+      builder: (_) => _FileSheet(item, used, _nextEdition()),
     );
     if (chosen == null || !mounted) return;
     setState(() {
       item
-        ..voice = chosen.$1
-        ..files = chosen.$2
-        ..key = _newKey();
+        ..voice = chosen.voice
+        ..edition = chosen.edition
+        ..files = chosen.files
+        ..sound = chosen.sound
+        ..key = newKey();
+      if (!_editions.contains(item.edition)) _editions.add(item.edition);
+      _shown = item.edition;
       if (!_items.contains(item)) _items.add(item);
     });
   }
@@ -288,7 +386,7 @@ class _PublishPageState extends ConsumerState<PublishPage> with FormSending {
                     ? ''
                     : languages.translation.text.trim(),
               )
-              ..key = _newKey();
+              ..key = newKey();
             if (!_items.contains(item)) _items.add(item);
           }),
         ),
@@ -301,24 +399,52 @@ class _PublishPageState extends ConsumerState<PublishPage> with FormSending {
       : ref.read(workProvider(_work!)).value?.title ?? _title.text.trim();
 
   List<Widget> _contents(WorkDetail? work) {
-    final version = _versionOf(work);
+    final editions = _editionsOf(work);
+    // Un chant connu est encore en lecture : ses versions arrivent.
+    if (editions.isEmpty) return const [SoundLoader()];
+    if (_askName) {
+      _askName = false;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _nameEdition();
+      });
+    }
+    final edition = editions.contains(_shown) ? _shown! : editions.first;
+    final items = _items.where((item) => item.edition == edition);
+    final version = _versionOf(work, edition);
     final files = ref.watch(deviceProvider).canStore;
     final hasLyrics =
-        version?.lyrics != null || _items.any((item) => item.kind == 'LYRICS');
+        version?.lyrics != null || items.any((item) => item.kind == 'LYRICS');
     void open(_Item item) =>
-        item.kind == 'LYRICS' ? _editLyrics(item) : _editFile(item, version);
+        item.kind == 'LYRICS' ? _editLyrics(item) : _editFile(item, work);
     return [
-      if (!_started && work != null && work.versions.length > 1) ...[
-        SelectField<Version>(
-          'Version',
-          value: version,
-          options: work.versions,
-          textOf: (version) => version.label,
-          onChanged: (choice) => setState(() => _version = choice?.id),
-        ),
-        const SizedBox(height: 18),
+      if (editions.length > 1) ...[
+        Text('Version', style: body(13, 600, AppColors.textSoft)),
+        const SizedBox(height: 8),
+        ChoiceStrip([
+          for (final other in editions)
+            ChoiceButton(
+              other.name,
+              other == edition,
+              () => setState(() => _shown = other),
+            ),
+        ]),
+        if (edition.id == null && !_started)
+          Row(
+            children: [
+              LinkButton('Renommer', () => _nameEdition(edition)),
+              const SizedBox(width: 14),
+              LinkButton(
+                'Retirer cette version',
+                () => setState(() {
+                  _editions.remove(edition);
+                  _items.removeWhere((item) => item.edition == edition);
+                }),
+              ),
+            ],
+          ),
+        const SizedBox(height: 14),
       ],
-      for (final item in _items)
+      for (final item in items)
         _ItemLine(
           item,
           key: ObjectKey(item),
@@ -328,7 +454,7 @@ class _PublishPageState extends ConsumerState<PublishPage> with FormSending {
               ? null
               : () => setState(() => _items.remove(item)),
         ),
-      if (_items.isNotEmpty) const SizedBox(height: 14),
+      if (items.isNotEmpty) const SizedBox(height: 14),
       for (final (icon, label, kind) in [
         if (files) ('audio', 'Ajouter un audio', 'AUDIO'),
         if (files) ('sheet', 'Ajouter une partition', 'SCORE'),
@@ -338,7 +464,7 @@ class _PublishPageState extends ConsumerState<PublishPage> with FormSending {
           label,
           icon: icon,
           secondary: true,
-          onPressed: () => open(_Item(kind)),
+          onPressed: () => open(_Item(kind, edition)),
         ),
         const SizedBox(height: 10),
       ],
@@ -346,18 +472,29 @@ class _PublishPageState extends ConsumerState<PublishPage> with FormSending {
         const InfoPanel(
           'Les audios et les partitions s’ajoutent depuis le téléphone.',
         ),
-      const SizedBox(height: 12),
+      const SizedBox(height: 14),
+      AppButton(
+        'Ajouter une autre version',
+        icon: 'plus',
+        secondary: true,
+        onPressed: _nameEdition,
+      ),
+      const SizedBox(height: 6),
+      Text(
+        'Pour un autre enregistrement ou une autre partition complète.',
+        textAlign: TextAlign.center,
+        style: body(13, 400, AppColors.textSoft),
+      ),
+      const SizedBox(height: 18),
       AppButton(
         'Continuer',
         onPressed:
             _items.every((item) => item.done) ||
-                _items.any((item) => _taken(version, item))
+                _items.any(
+                  (item) => _taken(_versionOf(work, item.edition), item),
+                )
             ? null
-            : () {
-                // Toujours la version vue à l'écran.
-                _version = version?.id;
-                _show(2);
-              },
+            : () => _show(2),
       ),
     ];
   }
@@ -381,9 +518,12 @@ class _PublishPageState extends ConsumerState<PublishPage> with FormSending {
                       'similar_choice': 'UNSURE'
                     else if (sure)
                       'similar_choice': 'DISTINCT',
+                    if (item.edition.id case final version?)
+                      'version': version
+                    else
+                      'version_label': ?item.edition.label,
                     if (_work case final work?) ...{
                       'work': work,
-                      'version': ?_version,
                     } else ...{
                       'title': _title.text.trim(),
                       'author': _author.text.trim(),
@@ -406,13 +546,17 @@ class _PublishPageState extends ConsumerState<PublishPage> with FormSending {
                 )
             as Map<String, dynamic>;
     _work = answer['work'] as String;
+    item.edition.id = (answer['resource'] as Map)['version'] as String;
     item.done = true;
   }
 
   void _publish() => submit(() async {
     final catalogue = ref.read(catalogueProvider.notifier);
     try {
-      for (final item in [..._items.where((item) => !item.done)]) {
+      for (final item in [
+        for (final edition in _editions)
+          ..._items.where((item) => !item.done && item.edition == edition),
+      ]) {
         setState(() {
           _sending = item;
           _sent = 0;
@@ -456,6 +600,9 @@ class _PublishPageState extends ConsumerState<PublishPage> with FormSending {
 
   List<Widget> _review(WorkDetail? work) {
     final left = _items.where((item) => !item.done);
+    final filled = _editions.where(
+      (edition) => _items.any((item) => item.edition == edition),
+    );
     final size = left.fold(0, (sum, item) => sum + item.size);
     final mobile = ref.watch(networkProvider).value == Network.mobile;
     final by = [
@@ -481,12 +628,20 @@ class _PublishPageState extends ConsumerState<PublishPage> with FormSending {
         ),
       ),
       const SizedBox(height: 14),
-      for (final item in _items)
-        _ItemLine(
-          item,
-          key: ObjectKey(item),
-          sent: item == _sending ? _sent : null,
-        ),
+      for (final edition in filled) ...[
+        if (_editions.length > 1)
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Text(edition.name, style: body(14, 700, AppColors.honey)),
+          ),
+        for (final item in _items)
+          if (item.edition == edition)
+            _ItemLine(
+              item,
+              key: ObjectKey(item),
+              sent: item == _sending ? _sent : null,
+            ),
+      ],
       if (size > 0) ...[
         const SizedBox(height: 14),
         Text(
@@ -704,14 +859,88 @@ class _SimilarSheetState extends ConsumerState<_SimilarSheet> {
   );
 }
 
-/// La voix et les fichiers d'un audio ou d'une partition.
+/// Le nom d'une version, différent des autres versions du chant.
+class _EditionSheet extends StatefulWidget {
+  const _EditionSheet(this.name, this.used);
+
+  final String name;
+  final Set<String> used;
+
+  @override
+  State<_EditionSheet> createState() => _EditionSheetState();
+}
+
+class _EditionSheetState extends State<_EditionSheet> {
+  late final _name = TextEditingController(text: widget.name);
+  String? _problem;
+
+  @override
+  void dispose() {
+    _name.dispose();
+    super.dispose();
+  }
+
+  void _save() {
+    final name = _name.text.trim();
+    final problem = name.isEmpty
+        ? 'À remplir.'
+        : widget.used.contains(normalize(name))
+        ? 'Cette version existe déjà.'
+        : name.length > 120
+        ? '120 lettres au plus.'
+        : null;
+    if (problem != null) return setState(() => _problem = problem);
+    Navigator.pop(context, name);
+  }
+
+  @override
+  Widget build(BuildContext context) => SafeArea(
+    child: SingleChildScrollView(
+      padding: EdgeInsets.fromLTRB(
+        20,
+        0,
+        20,
+        16 + MediaQuery.viewInsetsOf(context).bottom,
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text('Autre version', style: title(22)),
+          const SizedBox(height: 14),
+          AppField(
+            'Nom de la version',
+            _name,
+            placeholder: 'Version lente, concert de Noël…',
+            capitalization: TextCapitalization.sentences,
+            error: _problem,
+          ),
+          const SizedBox(height: 18),
+          AppButton('Valider', onPressed: _save),
+        ],
+      ),
+    ),
+  );
+}
+
+typedef _FileChoice = ({
+  Voice voice,
+  _Edition edition,
+  List<PickedFile> files,
+  ChosenSound? sound,
+});
+
+/// La voix, la version et les fichiers d'un audio ou d'une partition.
 class _FileSheet extends ConsumerStatefulWidget {
-  const _FileSheet(this.item, this.used);
+  const _FileSheet(this.item, this.used, this.next);
 
   final _Item item;
 
-  /// Voix qui ont déjà ce genre de contenu.
-  final Set<String> used;
+  /// Pour chaque version du chant, les voix qui ont déjà ce genre de contenu.
+  final Map<_Edition, Set<String>> used;
+
+  /// La version à créer si aucune autre ne convient.
+  final _Edition next;
 
   @override
   ConsumerState<_FileSheet> createState() => _FileSheetState();
@@ -720,34 +949,64 @@ class _FileSheet extends ConsumerStatefulWidget {
 class _FileSheetState extends ConsumerState<_FileSheet> {
   static const _most = 50;
 
-  late Voice? _voice = widget.used.contains(widget.item.voice.code)
-      ? null
-      : widget.item.voice;
+  late Voice _voice = widget.item.voice;
+
+  /// La version choisie à la main.
+  _Edition? _picked;
   late List<PickedFile> _files = widget.item.files;
+  late ChosenSound? _sound = widget.item.sound;
+  bool _reading = false;
   String? _problem;
 
   bool get _audio => widget.item.kind == 'AUDIO';
 
+  /// Les versions où cette voix manque encore, puis une nouvelle.
+  List<_Edition> get _free => [
+    for (final MapEntry(key: edition, value: voices) in widget.used.entries)
+      if (!voices.contains(_voice.code)) edition,
+    widget.next,
+  ];
+
+  _Edition get _edition {
+    final free = _free;
+    for (final wanted in [_picked, widget.item.edition]) {
+      if (free.contains(wanted)) return wanted!;
+    }
+    return free.first;
+  }
+
+  void _choose(ChosenSound sound) => setState(() {
+    _sound = sound;
+    _files = [sound.file];
+    _problem = null;
+  });
+
   Future<void> _pick() async {
+    setState(() => _reading = true);
     try {
-      final files = await pickContent(ref, audio: _audio);
+      if (_audio) {
+        final sound = await pickSound(context, ref);
+        if (sound != null && mounted) _choose(sound);
+        return;
+      }
+      final files = await pickContent(ref, audio: false);
       if (files.isEmpty || !mounted) return;
-      final all = _audio ? files : [..._files, ...files];
+      final all = [..._files, ...files];
       setState(() {
         _problem = all.length > _most ? '$_most fichiers au plus.' : null;
         if (_problem == null) _files = all;
       });
     } on ApiException catch (refused) {
       if (mounted) setState(() => _problem = refused.message);
+    } finally {
+      if (mounted) setState(() => _reading = false);
     }
   }
 
   @override
   Widget build(BuildContext context) {
     final voices = ref.watch(voicesProvider);
-    final free = voices.value
-        ?.where((voice) => !widget.used.contains(voice.code))
-        .toList();
+    final edition = _edition;
     return SafeArea(
       child: ConstrainedBox(
         constraints: BoxConstraints(
@@ -773,12 +1032,27 @@ class _FileSheetState extends ConsumerState<_FileSheet> {
               ],
               SelectField<Voice>(
                 'Voix',
-                value: free?.where((v) => v.code == _voice?.code).firstOrNull,
-                options: free,
+                value: voices.value
+                    ?.where((voice) => voice.code == _voice.code)
+                    .firstOrNull,
+                options: voices.value,
                 textOf: (voice) => voice.name,
-                placeholder: _voice?.name ?? 'Choisir',
+                placeholder: _voice.name,
                 hint: 'Complet : pour tout le chœur.',
-                onChanged: (voice) => setState(() => _voice = voice),
+                onChanged: (voice) => setState(() => _voice = voice!),
+              ),
+              const SizedBox(height: 14),
+              SelectField<_Edition>(
+                'Version',
+                value: edition,
+                options: _free,
+                textOf: (edition) => edition == widget.next
+                    ? '${edition.name} (nouvelle)'
+                    : edition.name,
+                hint: widget.used[widget.item.edition]!.contains(_voice.code)
+                    ? '${widget.item.edition.name} : ${_voice.name} existe déjà.'
+                    : null,
+                onChanged: (edition) => setState(() => _picked = edition),
               ),
               const SizedBox(height: 14),
               AppButton(
@@ -791,29 +1065,33 @@ class _FileSheetState extends ConsumerState<_FileSheet> {
                     : 'Ajouter des pages',
                 icon: _audio ? 'audio' : 'sheet',
                 secondary: true,
+                busy: _reading,
                 onPressed: _pick,
               ),
               const SizedBox(height: 8),
               if (_files.isEmpty)
                 Text(
                   _audio
-                      ? 'MP3, M4A ou WAV, 50 Mo maximum.'
+                      ? 'MP3, M4A, WAV ou vidéo MP4. 50 Mo de son maximum.'
                       : 'PDF de 20 Mo ou photos de 10 Mo maximum.',
                   style: body(13.5, 400, AppColors.textSoft),
                 )
-              else if (_audio)
-                Text(
-                  '${_files.first.name} · ${formatSize(_files.first.size)}',
-                  style: body(14, 500, AppColors.textSoft),
-                )
+              else if (_sound case final sound?)
+                SoundChoice(sound, _reading ? null : _choose)
               else
                 ..._pages(),
               const SizedBox(height: 18),
               AppButton(
                 'Valider',
-                onPressed: _voice == null || _files.isEmpty
+                onPressed:
+                    _files.isEmpty || _reading || (_sound?.tooHeavy ?? false)
                     ? null
-                    : () => Navigator.pop(context, (_voice!, _files)),
+                    : () => Navigator.pop(context, (
+                        voice: _voice,
+                        edition: edition,
+                        files: _files,
+                        sound: _sound,
+                      )),
               ),
             ],
           ),

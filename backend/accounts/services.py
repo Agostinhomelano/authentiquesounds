@@ -1,12 +1,19 @@
 """Règles des comptes, partagées par l'API et l'administration Django."""
 
 import logging
+from uuid import uuid4
 
-from django.db import IntegrityError, transaction
+from django.db import IntegrityError, models, transaction
 from django.utils import timezone
 from rest_framework.exceptions import PermissionDenied, Throttled, ValidationError
+from rest_framework_simplejwt.exceptions import (
+    AuthenticationFailed,
+    TokenBackendError,
+    TokenError,
+)
 from rest_framework_simplejwt.token_blacklist.models import BlacklistedToken, OutstandingToken
 from rest_framework_simplejwt.tokens import RefreshToken
+from rest_framework_simplejwt.utils import get_md5_hash_password
 
 from . import codes, leaders
 from .codes import Purpose
@@ -116,9 +123,109 @@ def close_sessions(user):
     )
 
 
-def tokens_for(user) -> dict[str, str]:
+class SessionClosed(AuthenticationFailed):
+    """Mot de passe changé ou compte bloqué : l'appareil doit oublier ce compte."""
+
+    default_detail = "Cette session a été fermée."
+    default_code = "session_closed"
+
+
+class Device(models.TextChoices):
+    PHONE = "phone", "Téléphone"
+    WEB = "web", "Navigateur"
+
+
+def _open_phones(user):
+    """Les jetons encore valables des téléphones. Une ancienne application ne dit rien."""
+    for row, _ in _open_tokens(user):
+        claims = RefreshToken(row.token, verify=False)
+        if claims.get("device") != Device.WEB:
+            yield row, claims.get("session")
+
+
+def _open_tokens(user):
+    """Les jetons de renouvellement encore valables, et celui dont chacun est né."""
+    for row in OutstandingToken.objects.filter(
+        user=user, blacklistedtoken__isnull=True, expires_at__gt=timezone.now()
+    ):
+        yield row, RefreshToken(row.token, verify=False).get("previous")
+
+
+def _check_closed(token: str):
+    """Un jeton refusé : dit si c'est parce que la session a été fermée exprès."""
+    try:
+        claims = RefreshToken(token, verify=False).get_token_backend().decode(token)
+    except (TokenError, TokenBackendError):
+        return  # faux ou périmé
+    user = User.objects.filter(pk=claims.get("user_id"), is_active=True).first()
+    if user is None or claims.get("hash_password") != get_md5_hash_password(user.password):
+        raise SessionClosed
+    session = claims.get("session")
+    if (
+        session
+        and claims.get("device") == Device.PHONE
+        and BlacklistedToken.objects.filter(token__jti=claims["jti"]).exists()
+        and any(other and other != session for _, other in _open_phones(user))
+    ):
+        raise SessionClosed("Ton compte est maintenant ouvert sur un autre téléphone.")
+
+
+@transaction.atomic
+def renew(token: str, device: str = "") -> dict[str, str]:
+    """Rend de nouveaux jetons.
+
+    La réponse peut se perdre en route. Le jeton présenté reste donc valable jusqu'à ce que
+    l'appareil se serve du suivant : c'est la preuve qu'il l'a bien reçu.
+    """
+    _check_closed(token)
+    used = RefreshToken(token)
+    # Deux renouvellements ensemble : le second attend, puis relit la liste noire.
+    user = User.objects.select_for_update().get(pk=used["user_id"])
+    used.check_blacklist()
+    if previous := used.get("previous"):
+        for row, parent in _open_tokens(user):
+            if row.jti != used["jti"] and previous in (row.jti, parent):
+                BlacklistedToken.objects.get_or_create(token=row)
+    # Une session d'avant cette règle dit son appareil au premier renouvellement.
+    return _issue(
+        user,
+        previous=used["jti"],
+        session=used.get("session") or used["jti"],
+        device=used.get("device") or device,
+    )
+
+
+@transaction.atomic
+def log_out(token: str):
+    """Ferme la session de cet appareil, avec les jetons perdus en route."""
+    used = RefreshToken(token)
+    user = User.objects.filter(pk=used["user_id"]).first()
+    family = {used["jti"], used.get("previous")} - {None}
+    for row, parent in _open_tokens(user):
+        if row.jti in family or parent in family:
+            BlacklistedToken.objects.get_or_create(token=row)
+
+
+def _issue(user, **claims) -> dict[str, str]:
     refresh = RefreshToken.for_user(user)
+    for name, value in claims.items():
+        if value:
+            refresh[name] = value
+    OutstandingToken.objects.filter(jti=refresh["jti"]).update(token=str(refresh))
     return {"access": str(refresh.access_token), "refresh": str(refresh)}
+
+
+@transaction.atomic
+def tokens_for(user, device: str = "") -> dict[str, str]:
+    """Ouvre une session. Un compte n'a qu'un téléphone à la fois : le dernier connecté.
+
+    Le navigateur reste permis à côté.
+    """
+    if device == Device.PHONE:
+        User.objects.select_for_update().get(pk=user.pk)
+        for row, _ in list(_open_phones(user)):
+            BlacklistedToken.objects.get_or_create(token=row)
+    return _issue(user, session=uuid4().hex, device=device)
 
 
 def ensure_not_last_admin(user):

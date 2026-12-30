@@ -4,6 +4,8 @@ import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:authentic_sounds/core/device.dart';
+import 'package:authentic_sounds/core/loading.dart';
+import 'package:authentic_sounds/core/memory.dart';
 import 'package:authentic_sounds/features/library/score_page.dart';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/rendering.dart' show OffsetLayer;
@@ -15,6 +17,15 @@ import 'helpers.dart';
 
 void main() {
   setUpAll(loadFonts);
+
+  test('la mémoire oublie le plus ancien, jamais le dernier', () {
+    final gone = <String>[];
+    final memory = RecentMemory(100);
+    for (final (name, size) in [('a', 60), ('b', 30), ('c', 40), ('d', 500)]) {
+      memory.keep(size, () => gone.add(name));
+    }
+    expect(gone, ['a', 'b', 'c']);
+  });
 
   for (final role in ['DIRIGEANT', 'CHORISTE', null]) {
     testWidgets(
@@ -100,6 +111,17 @@ void main() {
         await tester.drag(find.byType(ListView), const Offset(0, -500));
         await settle(() => shows('2 / 3'));
         expect(device.drawn.toSet(), containsAll([0, 1]));
+        // Les pages voisines se préparent, et remonter ne redessine rien.
+        await settle(() => device.drawn.toSet().length == 3);
+        await tester.drag(find.byType(ListView), const Offset(0, -900));
+        await settle(() => shows('3 / 3'));
+        for (final offset in [1500.0, -500.0]) {
+          await tester.drag(find.byType(ListView), Offset(0, offset));
+          await tester.pump();
+          expect(find.byType(SoundLoader), findsNothing);
+        }
+        await settle(() => shows('2 / 3'));
+        expect(device.drawn.length, 3);
         // Deux doigts agrandissent, puis deux touches remettent la page entière.
         double wide() => tester.getSize(find.byType(ListView)).width;
         final center = tester.getCenter(find.byType(SingleChildScrollView));

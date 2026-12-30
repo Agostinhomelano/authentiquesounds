@@ -70,6 +70,8 @@ class Backend extends FakeServer {
     }
     final key = request.headers['Idempotency-Key']!;
     final work = fields['work'] ?? 'w9';
+    final label = fields['version_label'];
+    final version = fields['version'] ?? (label == null ? 'v1' : 'v-$label');
     if (!received.containsKey(key)) {
       received[key] = {...fields, 'body': body};
       if (work == 'w9') {
@@ -92,7 +94,14 @@ class Backend extends FakeServer {
       }
       if (lostAnswers-- > 0) throw http.ClientException('réseau coupé');
     }
-    return (201, {'id': 'x', 'work': work});
+    return (
+      201,
+      {
+        'id': 'x',
+        'work': work,
+        'resource': {'version': version},
+      },
+    );
   }
 
   final String role;
@@ -120,8 +129,9 @@ void main() {
 
   Future<(FakeDevice, PickedFile Function(String, [int]))> open(
     WidgetTester tester,
-    Backend server,
-  ) async {
+    Backend server, {
+    FakeSound? preview,
+  }) async {
     final folder = temporaryFolder();
     final device = FakeDevice(Directory('${folder.path}/kept')..createSync());
     await startApp(
@@ -129,6 +139,7 @@ void main() {
       server,
       MemoryStore({'refresh_token': 'r'}),
       device: device,
+      preview: preview,
     );
     PickedFile file(String name, [int size = 3000000]) {
       final file = File('${folder.path}/$name')
@@ -158,6 +169,7 @@ void main() {
       await tap(tester, find.text(voice).last);
     }
     await tap(tester, find.text('Choisir un audio'));
+    await tap(tester, find.text('Chercher une vidéo ou un autre fichier'));
     await tap(tester, find.text('Valider'));
   }
 
@@ -178,6 +190,9 @@ void main() {
 
   testWidgets('un choriste ne peut pas ajouter', (tester) async {
     await open(tester, Backend(role: 'CHORISTE'));
+    await tap(tester, find.text('Grâce infinie').first);
+    expect(find.text('Ajouter une autre version'), findsNothing);
+    await tap(tester, find.byTooltip('Retour'));
     await tap(tester, find.text('Bibliothèque'));
     expect(plus, findsNothing);
     expect(find.byTooltip('Téléchargements'), findsOneWidget);
@@ -203,13 +218,14 @@ void main() {
     await addAudio(tester);
     expect(find.text('tous.mp3 · 3 Mo'), findsOneWidget);
     device.chosen = [file('alto.mp3')];
-    // « Complet » est déjà pris : la voix est à choisir.
+    // « Complet » est déjà pris, « Alto » non : même version.
     await tap(tester, find.text('Ajouter un audio'));
+    expect(find.text('Version 2 (nouvelle)'), findsOneWidget);
     await tap(tester, find.text('Choisir un audio'));
-    expect(button(tester, 'Valider').onPressed, isNull);
+    await tap(tester, find.text('Chercher une vidéo ou un autre fichier'));
     await tap(tester, find.text('Voix'));
-    expect(find.text('Complet'), findsNothing);
     await tap(tester, find.text('Alto'));
+    expect(find.text('Arrangement original'), findsOneWidget);
     await tap(tester, find.text('Valider'));
 
     await tap(tester, find.text('Ajouter une partition'));
@@ -317,9 +333,9 @@ void main() {
     device.chosen = [file('sop.mp3')];
     await tap(tester, find.text('Ajouter un audio'));
     await tap(tester, find.text('Voix'));
-    expect(find.text('Alto'), findsNothing);
     await tap(tester, find.text('Soprano'));
     await tap(tester, find.text('Choisir un audio'));
+    await tap(tester, find.text('Chercher une vidéo ou un autre fichier'));
     await tap(tester, find.text('Valider'));
     await tap(tester, find.text('Continuer'));
     await tap(tester, find.text('J’ai le droit de partager ce chant'));
@@ -362,6 +378,191 @@ void main() {
     expect(server.received, isEmpty);
     await press(tester, 'Utiliser quand même', find.text('Chant publié.'));
     expect(server.received.values.single['similar_choice'], 'DISTINCT');
+  });
+
+  testWidgets('plusieurs versions complètes, chacune avec sa partition', (
+    tester,
+  ) async {
+    final server = Backend()..lostAnswers = 0;
+    final (device, file) = await open(tester, server);
+    await start(tester);
+    await name(tester);
+    await tap(tester, find.text('Continuer'));
+    device.chosen = [file('concert.mp3')];
+    await addAudio(tester);
+    await addLyrics(tester);
+    await tap(tester, find.text('Ajouter une autre version'));
+    await tap(tester, find.text('Valider'));
+    expect(find.text('À remplir.'), findsOneWidget);
+    await tester.enterText(find.byType(TextField).last, 'arrangement ORIGINAL');
+    await tap(tester, find.text('Valider'));
+    expect(find.text('Cette version existe déjà.'), findsOneWidget);
+    await tester.enterText(find.byType(TextField).last, 'Version lente');
+    await tap(tester, find.text('Valider'));
+    expect(find.text('concert.mp3 · 3 Mo'), findsNothing);
+    device.chosen = [file('lente.mp3')];
+    await addAudio(tester);
+    device.chosen = [file('lente.pdf')];
+    await tap(tester, find.text('Ajouter une partition'));
+    await tap(tester, find.text('Choisir un PDF ou des photos'));
+    await tap(tester, find.text('Valider'));
+    await capture(tester, 'versions-contenus');
+
+    // Une version ajoutée par erreur se retire.
+    await tap(tester, find.text('Ajouter une autre version'));
+    await tester.enterText(find.byType(TextField).last, 'Erreur');
+    await capture(tester, 'versions-nom');
+    await tap(tester, find.text('Valider'));
+    await tap(tester, find.text('Retirer cette version'));
+    expect(find.text('Erreur'), findsNothing);
+
+    await tap(tester, find.text('Continuer'));
+    expect(find.text('Arrangement original'), findsOneWidget);
+    expect(find.text('Version lente'), findsOneWidget);
+    await tap(tester, find.text('J’ai le droit de partager ce chant'));
+    await capture(tester, 'versions-verifier');
+    await press(tester, 'Publier', find.text('Chant publié.'));
+    final sent = server.received.values.toList();
+    expect(
+      [for (final s in sent) (s['kind'], s['version_label'], s['version'])],
+      [
+        ('AUDIO', null, null),
+        ('LYRICS', null, 'v1'),
+        ('AUDIO', 'Version lente', null),
+        ('SCORE', null, 'v-Version lente'),
+      ],
+    );
+    expect(sent[2]['work'], 'w9');
+  });
+
+  testWidgets('les audios du téléphone : chercher, choisir, valider', (
+    tester,
+  ) async {
+    final server = Backend();
+    final sound = FakeSound();
+    final (device, file) = await open(tester, server, preview: sound);
+    PhoneAudio audio(String title, String name, [String details = '']) =>
+        PhoneAudio(
+          address: name,
+          title: title,
+          name: name,
+          details: details,
+          length: const Duration(minutes: 4),
+          size: 3000000,
+        );
+    device
+      ..allowed = false
+      ..grants = false
+      ..phone = [
+        audio('Éternel est bon', 'eternel.mp3', 'Chorale Bethel'),
+        audio('Répétition', 'rep.wav', 'Enregistrements'),
+        audio('PTT-0012', 'PTT-0012.opus', 'WhatsApp'),
+      ]
+      ..chosen = [file('eternel.mp3')];
+    await start(tester);
+    await name(tester);
+    await tap(tester, find.text('Continuer'));
+    await tap(tester, find.text('Ajouter un audio'));
+    await tap(tester, find.text('Choisir un audio'));
+    expect(find.text('Répétition'), findsNothing);
+    await capture(tester, 'audios-acces');
+    device.grants = true;
+    await tap(tester, find.text('Autoriser'));
+    expect(find.text('Format non accepté'), findsOneWidget);
+    await tap(tester, find.text('PTT-0012'));
+    expect(find.byTooltip('Écouter PTT-0012'), findsNothing);
+    // Écouter ne choisit pas : on vérifie d'abord que c'est la bonne chanson.
+    await tap(tester, find.byTooltip('Écouter Répétition'));
+    expect(sound.playing, isTrue);
+    await tap(tester, find.byTooltip('Arrêter Répétition'));
+    expect(sound.playing, isFalse);
+    await tap(tester, find.byTooltip('Écouter Éternel est bon'));
+    expect(
+      [for (final (path, _) in sound.loaded) path],
+      ['rep.wav', 'eternel.mp3'],
+    );
+    sound.advanceTo(const Duration(seconds: 75));
+    await tester.pumpAndSettle();
+    expect(find.text('1:15'), findsOneWidget);
+    expect(find.byType(Slider), findsOneWidget);
+    expect(button(tester, 'Valider').onPressed, isNull);
+    await tester.enterText(find.byType(TextField).last, 'eternel bethel');
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pumpAndSettle();
+    expect(find.text('Répétition'), findsNothing);
+    await tap(tester, find.text('Éternel est bon'));
+    await tester.enterText(find.byType(TextField).last, '');
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pumpAndSettle();
+    await capture(tester, 'audios-liste');
+    await tap(tester, find.text('Valider'));
+    expect(sound.playing, isFalse);
+    expect(find.textContaining('eternel.mp3'), findsOneWidget);
+  });
+
+  testWidgets('la même voix autant de fois qu’on veut', (tester) async {
+    final server = Backend();
+    final (device, file) = await open(tester, server);
+    await start(tester);
+    await name(tester);
+    await tap(tester, find.text('Continuer'));
+    // Trois audios complets de suite : la version suivante est proposée.
+    for (final audio in ['un.mp3', 'deux.mp3', 'trois.mp3']) {
+      device.chosen = [file(audio)];
+      await addAudio(tester);
+      expect(find.text('$audio · 3 Mo'), findsOneWidget);
+    }
+    // Une autre voix : on choisit sa version.
+    device.chosen = [file('alto.mp3')];
+    await tap(tester, find.text('Ajouter un audio'));
+    await tap(tester, find.text('Voix'));
+    await tap(tester, find.text('Alto'));
+    await tap(tester, find.text('Version').last);
+    expect(find.text('Version 4 (nouvelle)'), findsOneWidget);
+    await capture(tester, 'versions-choix');
+    await tap(tester, find.text('Version 2').last);
+    await tap(tester, find.text('Choisir un audio'));
+    await tap(tester, find.text('Chercher une vidéo ou un autre fichier'));
+    await capture(tester, 'versions-audio');
+    await tap(tester, find.text('Valider'));
+    expect(find.text('deux.mp3 · 3 Mo'), findsOneWidget);
+    await tap(tester, find.text('Continuer'));
+    await tap(tester, find.text('J’ai le droit de partager ce chant'));
+    await press(tester, 'Publier', find.text('Chant publié.'));
+    expect(
+      [
+        for (final s in server.received.values)
+          (s['voice'], s['version_label'], s['version']),
+      ],
+      [
+        (null, null, null),
+        (null, 'Version 2', null),
+        ('A', null, 'v-Version 2'),
+        (null, 'Version 3', null),
+      ],
+    );
+  });
+
+  testWidgets('une version de plus à un chant connu', (tester) async {
+    final server = Backend();
+    final (device, file) = await open(tester, server);
+    await tap(tester, find.text('Grâce infinie').first);
+    await capture(tester, 'fiche-dirigeant');
+    await tap(tester, find.text('Ajouter une autre version'));
+    // Le nom est demandé tout de suite.
+    expect(find.text('Nom de la version'), findsOneWidget);
+    await tester.enterText(find.byType(TextField).last, 'Concert');
+    await tap(tester, find.text('Valider'));
+    device.chosen = [file('concert.mp3')];
+    await addAudio(tester);
+    await tap(tester, find.text('Continuer'));
+    await tap(tester, find.text('J’ai le droit de partager ce chant'));
+    await press(tester, 'Publier', find.text('Contenu ajouté.'));
+    final [sent] = server.received.values.toList();
+    expect(
+      (sent['work'], sent['version'], sent['version_label'], sent['voice']),
+      ('w1', null, 'Concert', null),
+    );
   });
 
   testWidgets('un doute : un administrateur décidera', (tester) async {

@@ -1,9 +1,12 @@
 package cd.enaa.authentic_sounds
 
+import android.Manifest
 import android.app.Activity
+import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.pdf.PdfRenderer
@@ -19,6 +22,7 @@ import android.os.ParcelFileDescriptor
 import android.os.StatFs
 import android.provider.MediaStore
 import android.provider.OpenableColumns
+import android.provider.Settings
 import androidx.core.content.FileProvider
 import androidx.core.content.pm.PackageInfoCompat
 import io.flutter.embedding.engine.plugins.FlutterPlugin
@@ -33,7 +37,12 @@ import java.util.concurrent.Executors
 
 /** Dit à l'application si le téléphone est en Wi-Fi, l'espace qui lui reste, dessine les PDF, choisit des fichiers et installe les mises à jour. */
 class DevicePlugin :
-    FlutterPlugin, ActivityAware, PluginRegistry.ActivityResultListener, EventChannel.StreamHandler {
+    FlutterPlugin,
+    ActivityAware,
+    PluginRegistry.ActivityResultListener,
+    PluginRegistry.RequestPermissionsResultListener,
+    PluginRegistry.NewIntentListener,
+    EventChannel.StreamHandler {
     private lateinit var context: Context
     private lateinit var space: MethodChannel
     private lateinit var pdf: MethodChannel
@@ -45,6 +54,9 @@ class DevicePlugin :
     private var screen: ActivityPluginBinding? = null
     private var picking: MethodChannel.Result? = null
     private var picks = 0
+    private var asking: MethodChannel.Result? = null
+    private var allowing: MethodChannel.Result? = null
+    private var route: String? = null
 
     private val connectivity
         get() = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
@@ -95,6 +107,28 @@ class DevicePlugin :
                         result.success(null)
                     }
                     "pick" -> pick(call.argument("mimes")!!, call.argument("many")!!, result)
+                    "audios" -> audios(call.argument("ask")!!, result)
+                    "copy" -> copy(listOf(Uri.parse(call.argument("address")!!)), result)
+                    "remind" -> {
+                        val reminders = call.argument<String>("reminders")!!
+                        away(result) {
+                            Reminders.plan(context, reminders)
+                            null
+                        }
+                    }
+                    "allow" -> allowReminders(result)
+                    "opened" -> {
+                        result.success(route)
+                        route = null
+                    }
+                    "settings" -> {
+                        context.startActivity(
+                            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
+                                .setData(Uri.fromParts("package", context.packageName, null))
+                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                        )
+                        result.success(null)
+                    }
                     else -> result.notImplemented()
                 }
             } catch (error: Exception) {
@@ -116,10 +150,15 @@ class DevicePlugin :
     override fun onAttachedToActivity(binding: ActivityPluginBinding) {
         screen = binding
         binding.addActivityResultListener(this)
+        binding.addRequestPermissionsResultListener(this)
+        binding.addOnNewIntentListener(this)
+        binding.activity.intent?.let(::onNewIntent)
     }
 
     override fun onDetachedFromActivity() {
         screen?.removeActivityResultListener(this)
+        screen?.removeRequestPermissionsResultListener(this)
+        screen?.removeOnNewIntentListener(this)
         screen = null
     }
 
@@ -154,14 +193,117 @@ class DevicePlugin :
             several != null -> List(several.itemCount) { several.getItemAt(it).uri }
             else -> listOfNotNull(data?.data)
         }
+        copy(chosen, result)
+        return true
+    }
+
+    private fun copy(chosen: List<Uri>, result: MethodChannel.Result) =
         // Un fichier dans le nuage peut mettre du temps à arriver.
-        painter.execute {
-            val answer = runCatching { copyAll(chosen) }
-            main.post {
-                answer.fold({ result.success(it) }, { result.error("pick", it.message, null) })
-            }
+        away(result) { copyAll(chosen) }
+
+    /** Travaille hors du fil de l'écran, puis répond. */
+    private fun away(result: MethodChannel.Result, work: () -> Any?) = painter.execute {
+        val answer = runCatching(work)
+        main.post {
+            answer.fold({ result.success(it) }, { result.error("app", it.message, null) })
+        }
+    }
+
+    /** Un rappel touché : l'application vient chercher la page à ouvrir. */
+    override fun onNewIntent(intent: Intent): Boolean {
+        val wanted = intent.getStringExtra(Reminders.ROUTE) ?: return false
+        intent.removeExtra(Reminders.ROUTE)
+        // Rouverte depuis les applications récentes : le rappel a déjà servi.
+        if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return false
+        route = wanted
+        app.invokeMethod("opened", null)
+        return true
+    }
+
+    private fun allowReminders(result: MethodChannel.Result) {
+        val activity = screen?.activity
+        val access = Manifest.permission.POST_NOTIFICATIONS
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || activity == null ||
+            context.checkSelfPermission(access) == PackageManager.PERMISSION_GRANTED
+        ) {
+            return result.success(null)
+        }
+        allowing?.success(null)
+        allowing = result
+        activity.requestPermissions(arrayOf(access), REMINDERS)
+    }
+
+    private val audioAccess
+        get() = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            Manifest.permission.READ_MEDIA_AUDIO
+        } else {
+            Manifest.permission.READ_EXTERNAL_STORAGE
+        }
+
+    /** Les audios du téléphone, ou rien si la personne refuse l'accès. */
+    private fun audios(ask: Boolean, result: MethodChannel.Result) {
+        val allowed =
+            context.checkSelfPermission(audioAccess) == PackageManager.PERMISSION_GRANTED
+        if (allowed) return away(result, ::listAudios)
+        val activity = screen?.activity
+        if (!ask || activity == null) return result.success(null)
+        asking?.success(null) // une demande abandonnée
+        asking = result
+        activity.requestPermissions(arrayOf(audioAccess), AUDIOS)
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray,
+    ): Boolean {
+        if (requestCode == REMINDERS) {
+            allowing?.success(null)
+            allowing = null
+            return true
+        }
+        if (requestCode != AUDIOS) return false
+        val result = asking ?: return true
+        asking = null
+        if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) {
+            away(result, ::listAudios)
+        } else {
+            result.success(null)
         }
         return true
+    }
+
+    private fun listAudios(): List<Map<String, Any?>> {
+        val store = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
+        val columns = arrayOf(
+            MediaStore.Audio.Media._ID,
+            MediaStore.Audio.Media.TITLE,
+            MediaStore.Audio.Media.ARTIST,
+            MediaStore.Audio.Media.DISPLAY_NAME,
+            MediaStore.Audio.Media.DURATION,
+            MediaStore.Audio.Media.SIZE,
+            MediaStore.Audio.Media.DATA,
+        )
+        // Les sonneries ne sont pas des chants.
+        val songs = "${MediaStore.Audio.Media.IS_RINGTONE} = 0 AND " +
+            "${MediaStore.Audio.Media.IS_NOTIFICATION} = 0 AND " +
+            "${MediaStore.Audio.Media.IS_ALARM} = 0 AND ${MediaStore.Audio.Media.SIZE} > 0"
+        val latest = "${MediaStore.Audio.Media.DATE_ADDED} DESC"
+        val found = mutableListOf<Map<String, Any?>>()
+        context.contentResolver.query(store, columns, songs, null, latest)?.use {
+            while (it.moveToNext()) {
+                found += mapOf(
+                    "address" to ContentUris.withAppendedId(store, it.getLong(0)).toString(),
+                    "title" to it.getString(1),
+                    "artist" to it.getString(2)?.takeIf { name -> name != MediaStore.UNKNOWN_STRING },
+                    "name" to it.getString(3),
+                    "length" to it.getLong(4),
+                    "size" to it.getLong(5),
+                    "folder" to it.getString(6)?.let { path -> File(path).parentFile?.name },
+                )
+            }
+        }
+        return found
     }
 
     /** Copie les fichiers choisis. Ceux de la dernière ouverture de l'application sont effacés. */
@@ -303,5 +445,7 @@ class DevicePlugin :
 
     private companion object {
         const val PICK = 4207
+        const val AUDIOS = 4208
+        const val REMINDERS = 4209
     }
 }

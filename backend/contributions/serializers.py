@@ -20,7 +20,9 @@ class PublishSerializer(serializers.Serializer):
         queryset=Category.objects.filter(is_hidden=False), required=False
     )
     version = serializers.PrimaryKeyRelatedField(queryset=WorkVersion.objects.all(), required=False)
-    version_label = serializers.CharField(max_length=120, required=False)
+    version_label = serializers.CharField(
+        max_length=120, required=False, help_text="Créée si ce chant n'a pas de version de ce nom."
+    )
     version_key = serializers.CharField(max_length=30, required=False, allow_blank=True)
     version_arranger = serializers.CharField(max_length=120, required=False, allow_blank=True)
     voice = serializers.SlugRelatedField("code", queryset=VoicePart.objects.all(), required=False)
@@ -50,18 +52,13 @@ class PublishSerializer(serializers.Serializer):
         work, version = attrs.get("work"), attrs.get("version")
         if bool(work) == ("title" in attrs):
             raise serializers.ValidationError("Choisis un chant existant ou donne un titre.")
-        if not work and (version or "version_label" in attrs):
+        if not work and version:
             raise serializers.ValidationError({"version": "Un nouveau chant crée sa version."})
         if version and "version_label" in attrs:
             raise serializers.ValidationError({"version": "Choisis une version ou crée-en une."})
         if version and version.work_id != work.pk:
             raise serializers.ValidationError(
                 {"version": "Cette version appartient à un autre chant."}
-            )
-        label = attrs.get("version_label")
-        if label and work.versions.filter(label__iexact=label).exists():
-            raise serializers.ValidationError(
-                {"version_label": "Cette version existe déjà pour ce chant."}
             )
         if attrs["kind"] == Kind.LYRICS:
             if "text" not in attrs:

@@ -212,9 +212,11 @@ def _publish(
     if new_work:
         similar = similar_works(new_work["title"])
         work = Work.objects.create(**new_work)
-        version = WorkVersion.objects.create(work=work, is_original=True)
+        version = WorkVersion.objects.create(work=work, is_original=True, **(new_version or {}))
     elif new_version:
-        version = WorkVersion.objects.create(work=work, **new_version)
+        # Déjà créée par un envoi dont la réponse s'est perdue : on y range la suite.
+        version = work.versions.filter(label__iexact=new_version["label"]).first()
+        version = version or WorkVersion.objects.create(work=work, **new_version)
     elif version is None:
         version = work.versions.filter(is_original=True).first() or work.versions.first()
         version = version or WorkVersion.objects.create(work=work, is_original=True)

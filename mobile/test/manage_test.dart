@@ -236,12 +236,20 @@ void main() {
     await openEdit(tester, server, device: device);
     await tap(tester, find.text('Alto'));
     await tap(tester, find.text('Remplacer le fichier'));
-    expect(device.picks, ['audio/* false']);
-    expect(find.text('Fichier trop lourd : 50 Mo maximum.'), findsOneWidget);
+    await tap(tester, find.text('Chercher une vidéo ou un autre fichier'));
+    expect(device.picks, ['audio/* video/* false']);
+    expect(find.textContaining('Fichier trop lourd : 50 Mo'), findsOneWidget);
+    expect(
+      tester
+          .widget<AppButton>(find.widgetWithText(AppButton, 'Valider'))
+          .onPressed,
+      isNull,
+    );
 
     device.chosen = [(path: file.path, name: 'nkolo.mp3', size: 4800000)];
-    await tap(tester, find.text('Remplacer le fichier'));
-    expect(find.text('nkolo.mp3 · 4,8 Mo'), findsOneWidget);
+    await tap(tester, find.text('Choisir un autre fichier'));
+    await tap(tester, find.text('Chercher une vidéo ou un autre fichier'));
+    expect(find.text('nkolo.mp3 · 4:00 · 4,8 Mo'), findsOneWidget);
     await capture(tester, 'contenu-remplacer');
     expect(server.uploads, isEmpty);
 

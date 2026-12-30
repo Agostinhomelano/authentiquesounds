@@ -13,6 +13,7 @@ import '../../core/api.dart';
 import '../../core/device.dart';
 import '../../core/fetch.dart';
 import '../../core/loading.dart';
+import '../../core/memory.dart';
 import '../../core/theme.dart';
 import '../../core/widgets.dart';
 import '../auth/session.dart';
@@ -22,7 +23,7 @@ import 'models.dart';
 import 'repository.dart';
 
 /// Une page à montrer. `pdfPage` est vide pour une photo.
-typedef _Sheet = ({File file, int? pdfPage});
+typedef _Sheet = ({File file, int? pdfPage, DateTime changed});
 
 /// Les pages d'une partition : le fichier téléchargé, ou celui du serveur gardé
 /// le temps de la lecture.
@@ -62,9 +63,9 @@ final _sheetsProvider = FutureProvider.autoDispose
         for (final file in files)
           if (await _isPdf(file))
             for (var i = 0; i < await device.pdfPages(file.path); i++)
-              (file: file, pdfPage: i)
+              (file: file, pdfPage: i, changed: await file.lastModified())
           else
-            (file: file, pdfPage: null),
+            (file: file, pdfPage: null, changed: await file.lastModified()),
       ];
     });
 
@@ -112,21 +113,51 @@ Future<File> _fetch(ApiClient api, ResourceFile sheet) async {
 /// Une page dessinée, et sa hauteur pour une largeur de 1.
 typedef _Picture = ({Uint8List bytes, double ratio});
 
-final _pictureProvider = FutureProvider.autoDispose
-    .family<_Picture, ({_Sheet sheet, int width})>((ref, page) async {
-      final (:file, :pdfPage) = page.sheet;
-      final bytes = pdfPage == null
-          ? await file.readAsBytes()
-          : await ref
-                .read(deviceProvider)
-                .pdfPicture(file.path, pdfPage, page.width);
-      final buffer = await ui.ImmutableBuffer.fromUint8List(bytes);
-      final info = await ui.ImageDescriptor.encoded(buffer);
-      final ratio = info.height / info.width;
-      info.dispose();
-      buffer.dispose();
-      return (bytes: bytes, ratio: ratio);
-    });
+/// Une page déjà dessinée reste prête : remonter ne la recharge pas.
+final _pagesMemoryProvider = Provider((_) => RecentMemory(48 * 1024 * 1024));
+
+/// `changed` distingue un fichier remplacé sous le même nom.
+typedef _PageKey = ({String path, int? pdfPage, DateTime changed, int width});
+
+_PageKey _pageKey(_Sheet sheet, MediaQueryData media) => (
+  path: sheet.file.path,
+  pdfPage: sheet.pdfPage,
+  changed: sheet.changed,
+  // Deux fois l'écran : la page reste nette quand on l'agrandit.
+  width: (media.size.shortestSide * media.devicePixelRatio * 2).round().clamp(
+    1000,
+    2400,
+  ),
+);
+
+final _pictureProvider = FutureProvider.autoDispose.family<_Picture, _PageKey>((
+  ref,
+  page,
+) async {
+  final kept = ref.keepAlive();
+  final memory = ref.read(_pagesMemoryProvider);
+  try {
+    final picture = await _draw(ref.read(deviceProvider), page);
+    memory.keep(picture.bytes.length, kept.close);
+    return picture;
+  } on Object {
+    kept.close();
+    rethrow;
+  }
+});
+
+Future<_Picture> _draw(Device device, _PageKey page) async {
+  final (:path, :pdfPage, changed: _, :width) = page;
+  final bytes = pdfPage == null
+      ? await File(path).readAsBytes()
+      : await device.pdfPicture(path, pdfPage, width);
+  final buffer = await ui.ImmutableBuffer.fromUint8List(bytes);
+  final info = await ui.ImageDescriptor.encoded(buffer);
+  final ratio = info.height / info.width;
+  info.dispose();
+  buffer.dispose();
+  return (bytes: bytes, ratio: ratio);
+}
 
 /// Lecteur de partitions : les pages se suivent et défilent sous le doigt.
 /// Deux doigts, ou deux touches rapides, agrandissent.
@@ -156,6 +187,7 @@ class _ScorePageState extends ConsumerState<ScorePage> {
   double _zoom = 1;
   int _page = 0;
   bool _saving = false;
+  (List<_Sheet>, int)? _prepared;
 
   @override
   void dispose() {
@@ -178,6 +210,17 @@ class _ScorePageState extends ConsumerState<ScorePage> {
       page++;
     }
     if (page != _page) setState(() => _page = page);
+  }
+
+  /// Dessine d'avance les pages voisines, pour qu'elles arrivent sans attente.
+  void _prepare(List<_Sheet> sheets) {
+    final media = MediaQuery.of(context);
+    for (final index in [_page + 1, _page + 2, _page + 3, _page - 1]) {
+      if (index < 0 || index >= sheets.length) continue;
+      ref
+          .read(_pictureProvider(_pageKey(sheets[index], media)).future)
+          .then<void>((_) {}, onError: (_) {}); // montrée si on y arrive
+    }
   }
 
   /// Agrandit autour du point touché, qui reste sous le doigt.
@@ -369,6 +412,12 @@ class _ScorePageState extends ConsumerState<ScorePage> {
   }
 
   Widget _reader(List<_Sheet> sheets, Size view) {
+    if (_prepared != (sheets, _page)) {
+      _prepared = (sheets, _page);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _prepare(sheets);
+      });
+    }
     final width = view.width * _zoom;
     // À deux doigts, on agrandit : la page ne défile pas en même temps.
     final physics = _fingers.length > 1
@@ -483,11 +532,9 @@ class _SheetView extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final media = MediaQuery.of(context);
     final screen = (media.size.width * media.devicePixelRatio).round();
-    // Deux fois l'écran : la page reste nette quand on l'agrandit.
-    final width = (media.size.shortestSide * media.devicePixelRatio * 2)
-        .round()
-        .clamp(1000, 2400);
-    final page = _pictureProvider((sheet: sheet, width: width));
+    final key = _pageKey(sheet, media);
+    final width = key.width;
+    final page = _pictureProvider(key);
     ref.listen(page, (_, now) {
       if (now.value case final picture?) onRatio(picture.ratio);
     });

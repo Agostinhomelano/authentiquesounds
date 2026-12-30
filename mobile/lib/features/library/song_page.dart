@@ -12,7 +12,9 @@ import '../lists/heart.dart';
 import '../lists/list_sheets.dart';
 import '../people/portrait.dart';
 import '../player/mini_player.dart';
+import '../player/now_playing.dart';
 import '../player/player.dart';
+import '../player/queue.dart';
 import 'covers.dart';
 import 'manage.dart';
 import 'models.dart';
@@ -32,7 +34,15 @@ class SongPage extends ConsumerStatefulWidget {
 class _SongPageState extends ConsumerState<SongPage> {
   String? _version;
 
+  /// Le lecteur est passé à un autre chant : la page le suit.
+  @override
+  void didUpdateWidget(SongPage old) {
+    super.didUpdateWidget(old);
+    if (old.id != widget.id) _version = null;
+  }
+
   void _play(WorkDetail work, Version version, Resource audio) {
+    _version = version.id;
     ref.read(playerProvider.notifier).open(work, version, audio);
     openPage(context, '/player');
   }
@@ -80,14 +90,22 @@ class _SongPageState extends ConsumerState<SongPage> {
   }
 
   List<Widget> _content(BuildContext context, WorkDetail work) {
+    // Sans choix, la version qu'on entend.
+    final heard = ref.watch(
+      playerProvider.select(
+        (now) => now?.work.id == work.id ? now!.version.id : null,
+      ),
+    );
     final version = work.versions.firstWhere(
-      (version) => version.id == _version,
+      (version) => version.id == (_version ?? heard),
       orElse: () => work.versions.first,
     );
-    final lyrics = version.lyrics;
-    final copy = ref.watch(sessionProvider).member == null
+    final copies = ref.watch(sessionProvider).member == null
         ? null
-        : ref.watch(myLyricsProvider).value?.of(version.id);
+        : ref.watch(myLyricsProvider).value;
+    final words = work.wordsOf(version, mine: copies?.of(version.id) != null);
+    final lyrics = words.lyrics;
+    final copy = copies?.of(words.id);
     final onlyLyrics = version.resources.every((r) => r.kind == 'LYRICS');
     return [
       Row(
@@ -115,12 +133,32 @@ class _SongPageState extends ConsumerState<SongPage> {
         SongDownloadButton(work, version),
         const SizedBox(height: 10),
       ],
+      if (work.audio.isNotEmpty && heard == null) ...[
+        AppButton(
+          'Lire ensuite',
+          icon: 'next',
+          secondary: true,
+          onPressed: () => listenLater(context, ref, work, first: true),
+        ),
+        const SizedBox(height: 10),
+      ],
       AppButton(
         'Ajouter à une liste',
         icon: 'plus',
         secondary: true,
         onPressed: () => addToList(context, ref, work),
       ),
+      // Confort seulement : Django revérifie le droit.
+      if (ref.watch(sessionProvider).member?.canPublish ?? false) ...[
+        const SizedBox(height: 10),
+        AppButton(
+          'Ajouter une autre version',
+          icon: 'plus',
+          secondary: true,
+          onPressed: () =>
+              openPage(context, '/song/${work.id}/add?version=new'),
+        ),
+      ],
       const SizedBox(height: 24),
       if (work.versions.length > 1) ...[
         Row(
@@ -147,7 +185,7 @@ class _SongPageState extends ConsumerState<SongPage> {
         _LyricsCard(
           lyrics,
           copy,
-          () => openPage(context, '/song/${work.id}/lyrics/${version.id}'),
+          () => openPage(context, '/song/${work.id}/lyrics/${words.id}'),
         )
       else
         AppButton(
@@ -303,6 +341,13 @@ class _VoiceRow extends ConsumerWidget {
     final audioKept = has(audio);
     final scoreKept = has(score);
     final pages = score?.pages ?? 0;
+    final playing = ref.watch(
+      playerProvider.select(
+        (now) => now != null && now.audio.id == audio?.id
+            ? now.playing || now.loading
+            : null,
+      ),
+    );
     // Un seul choix : le nom l'ouvre aussi. Avec les deux, ce sont les boutons.
     final VoidCallback? onName = switch ((audio, score)) {
       (_?, null) => onPlay,
@@ -321,7 +366,15 @@ class _VoiceRow extends ConsumerWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Text(name, style: body(15.5, 600)),
+                  Text(
+                    name,
+                    style: body(
+                      15.5,
+                      600,
+                      playing == null ? AppColors.text : AppColors.amber,
+                    ),
+                  ),
+                  if (playing != null) PlayingLabel(playing),
                   Text(
                     [
                       if (audio != null) 'Audio ${audio!.duration}',

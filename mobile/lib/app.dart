@@ -1,7 +1,10 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'core/device.dart';
 import 'core/theme.dart';
 import 'core/widgets.dart';
 import 'features/admin/duplicates_page.dart';
@@ -25,12 +28,14 @@ import 'features/library/score_page.dart';
 import 'features/library/search_page.dart';
 import 'features/library/song_page.dart';
 import 'features/lists/lists_pages.dart';
+import 'features/lists/reminders.dart';
 import 'features/people/leader_requests.dart';
 import 'features/people/members_page.dart';
 import 'features/player/lock_screen.dart';
 import 'features/player/mini_player.dart';
 import 'features/player/player.dart';
 import 'features/player/player_page.dart';
+import 'features/player/queue.dart';
 import 'features/profile/edit_profile_page.dart';
 import 'features/profile/password_page.dart';
 import 'features/profile/profile_page.dart';
@@ -46,6 +51,7 @@ Object _access(Session session) => (
   session.introSeen,
   session.member != null,
   session.member?.roleCode,
+  session.expired,
 );
 
 final routerProvider = Provider<GoRouter>((ref) {
@@ -54,8 +60,9 @@ final routerProvider = Provider<GoRouter>((ref) {
   ref.listen(sessionProvider, (before, now) {
     if (before != null &&
         before.ready &&
-        before.member == null &&
-        now.member != null) {
+        (before.member == null || before.expired) &&
+        now.member != null &&
+        !now.expired) {
       // Connexion réussie : on ferme les pages ouvertes par-dessus l'accueil.
       router.go('/home');
     } else if (before == null || _access(before) != _access(now)) {
@@ -88,7 +95,11 @@ final routerProvider = Provider<GoRouter>((ref) {
       if (here == '/' || here == '/home' && first) {
         return first ? '/intro' : '/home';
       }
-      if (session.member != null && _outside.contains(here)) return '/home';
+      if (session.member != null &&
+          !session.expired &&
+          _outside.contains(here)) {
+        return '/home';
+      }
       // Confort seulement : c'est Django qui refuse les droits.
       if (here.startsWith('/account') && session.member == null ||
           (here == '/publish' || here.endsWith('/add')) &&
@@ -137,6 +148,7 @@ final routerProvider = Provider<GoRouter>((ref) {
         ],
       ),
       GoRoute(path: '/player', builder: (_, _) => const PlayerPage()),
+      GoRoute(path: '/queue', builder: (_, _) => const QueuePage()),
       GoRoute(path: '/downloads', builder: (_, _) => const DownloadsPage()),
       GoRoute(
         path: '/lists/:id',
@@ -200,8 +212,10 @@ final routerProvider = Provider<GoRouter>((ref) {
           ),
           GoRoute(
             path: 'add',
-            builder: (_, state) =>
-                PublishPage(work: state.pathParameters['id']),
+            builder: (_, state) => PublishPage(
+              work: state.pathParameters['id'],
+              newVersion: state.uri.queryParameters['version'] == 'new',
+            ),
           ),
           GoRoute(
             path: 'score/:resource',
@@ -229,17 +243,19 @@ final routerProvider = Provider<GoRouter>((ref) {
 void goBack(BuildContext context, [String fallback = '/home']) =>
     context.canPop() ? context.pop() : context.go(fallback);
 
+/// Les pages ouvertes, la plus récente en dernier.
+List<String> openedPages(GoRouter router) => [
+  for (final match in router.routerDelegate.currentConfiguration.matches)
+    if (match is ImperativeRouteMatch)
+      match.matches.uri.path
+    else
+      match.matchedLocation,
+];
+
 /// Ouvre une page une seule fois : si elle est déjà dessous, on y revient.
 void openPage(BuildContext context, String path) {
   final router = GoRouter.of(context);
-  List<String> opened() => [
-    for (final match in router.routerDelegate.currentConfiguration.matches)
-      if (match is ImperativeRouteMatch)
-        match.matches.uri.path
-      else
-        match.matchedLocation,
-  ];
-  final pages = opened();
+  final pages = openedPages(router);
   final index = pages.lastIndexOf(path);
   if (index < 0) {
     router.push(path);
@@ -250,6 +266,25 @@ void openPage(BuildContext context, String path) {
   }
 }
 
+/// Un rappel touché ouvre son événement, une fois l'application prête.
+final reminderLinkProvider = Provider<void>((ref) {
+  final device = ref.watch(deviceProvider);
+  final ready = ref.watch(sessionProvider.select((s) => s.ready));
+  if (!device.canStore || !ready || !ref.watch(openingProvider)) return;
+  Future<void> open() async {
+    final route = await device.openedReminder();
+    if (route == null || !ref.mounted) return;
+    final router = ref.read(routerProvider);
+    if (route == '/lists') ref.read(eventsShownProvider.notifier).show(true);
+    if (route != '/lists' && !route.startsWith('/lists/')) return;
+    router.go('/lists');
+    if (route != '/lists') unawaited(router.push(route));
+  }
+
+  device.onReminder(open);
+  unawaited(open());
+});
+
 class App extends ConsumerWidget {
   const App({super.key});
 
@@ -257,6 +292,9 @@ class App extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     ref
       ..watch(lockScreenLinkProvider)
+      ..watch(playerMemoryLinkProvider)
+      ..watch(reminderLinkProvider)
+      ..listen(remindersProvider, (_, _) {})
       // La file reprend dès l'ouverture, sans attendre qu'un écran la montre.
       ..listen(downloadsProvider, (_, _) {})
       ..listen(sessionProvider.select((s) => s.member != null), (_, member) {

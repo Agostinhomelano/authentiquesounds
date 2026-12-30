@@ -23,9 +23,101 @@ def test_login_refresh_logout(api, make_user):
     make_user("esther@exemple.cd")
     first = login(api, " Esther@exemple.cd").data
     second = api.post(REFRESH, {"refresh": first["refresh"]}).data
-    assert api.post(REFRESH, {"refresh": first["refresh"]}).status_code == 401  # déjà utilisé
     assert api.post("/api/v1/auth/logout/", {"refresh": second["refresh"]}).status_code == 200
     assert api.post(REFRESH, {"refresh": second["refresh"]}).status_code == 401
+
+
+def renew(api, tokens):
+    return api.post(REFRESH, {"refresh": tokens["refresh"]})
+
+
+def test_a_lost_answer_does_not_close_the_session(api, make_user):
+    make_user("esther@exemple.cd")
+    first = login(api).data
+    lost = renew(api, first).data
+    received = renew(api, first).data  # la première réponse n'est jamais arrivée
+    last = renew(api, received).data
+    # Le nouveau a servi : l'ancien et celui qui s'est perdu ne valent plus rien.
+    for old in (first, lost):
+        refused = renew(api, old)
+        assert refused.status_code == 401 and refused.data["code"] == "token_not_valid"
+    assert renew(api, last).status_code == 200
+
+
+def test_renewing_leaves_other_devices_alone(api, make_user):
+    make_user("esther@exemple.cd")
+    phone, tablet = login(api).data, login(api).data
+    for _ in range(3):
+        phone = renew(api, phone).data
+    assert renew(api, tablet).status_code == 200
+
+
+def on(api, device):
+    return api.post(LOGIN, {"email": "esther@exemple.cd", "password": PASSWORD, "device": device})
+
+
+def test_one_phone_at_a_time_and_the_web_beside_it(api, make_user):
+    make_user("esther@exemple.cd")
+    web, first = on(api, "web").data, on(api, "phone").data
+    first = renew(api, first).data
+    second = on(api, "phone").data
+    refused = renew(api, first)
+    assert refused.status_code == 401 and refused.data["code"] == "session_closed"
+    assert "autre téléphone" in refused.data["detail"]
+    assert renew(api, web).status_code == 200
+    second = renew(api, second).data
+    # Le premier téléphone revient : c'est l'autre qui se ferme.
+    assert renew(api, on(api, "phone").data).status_code == 200
+    assert renew(api, second).data["code"] == "session_closed"
+    assert on(api, "montre").status_code == 400
+
+
+def test_an_old_key_of_the_same_phone_is_not_another_phone(api, make_user):
+    make_user("esther@exemple.cd")
+    first = on(api, "phone").data
+    second = renew(api, first).data
+    renew(api, second)
+    assert renew(api, first).data["code"] == "token_not_valid"
+
+
+def test_a_session_from_before_says_its_device_when_renewing(api, make_user):
+    make_user("esther@exemple.cd")
+    web, old_phone = login(api).data, login(api).data
+    web = api.post(REFRESH, {"refresh": web["refresh"], "device": "web"}).data
+    on(api, "phone")
+    assert renew(api, web).status_code == 200
+    assert renew(api, old_phone).status_code == 401
+
+
+def test_a_new_password_keeps_the_kind_of_device(api, make_user):
+    make_user("esther@exemple.cd")
+    web = on(api, "web").data
+    api.credentials(HTTP_AUTHORIZATION=f"Bearer {web['access']}")
+    fresh = api.post("/api/v1/me/password/", {"current_password": PASSWORD, "password": NEW}).data
+    api.credentials()
+    api.post(LOGIN, {"email": "esther@exemple.cd", "password": NEW, "device": "phone"})
+    assert renew(api, fresh).status_code == 200
+
+
+def test_logout_closes_lost_tokens_too(api, make_user):
+    make_user("esther@exemple.cd")
+    first = login(api).data
+    lost, received = renew(api, first).data, renew(api, first).data
+    assert api.post("/api/v1/auth/logout/", {"refresh": received["refresh"]}).status_code == 200
+    for old in (first, lost, received):
+        assert renew(api, old).status_code == 401
+
+
+def test_a_closed_session_says_so(api, make_user):
+    user = make_user("esther@exemple.cd")
+    tokens = login(api).data
+    user.set_password(NEW)
+    user.save()
+    assert renew(api, tokens).data["code"] == "session_closed"
+    tokens = login(api, password=NEW).data
+    User.objects.filter(pk=user.pk).update(is_active=False)
+    assert renew(api, tokens).data["code"] == "session_closed"
+    assert renew(api, {"refresh": "faux"}).data["code"] == "token_not_valid"
 
 
 def test_token_uses_asymmetric_key(api, make_user):

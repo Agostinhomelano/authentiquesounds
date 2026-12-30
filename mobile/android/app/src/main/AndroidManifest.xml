@@ -9,11 +9,20 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK"/>
     <!-- Installer une mise à jour. Android demande toujours l'accord de l'usager. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
+    <!-- Montrer les audios du téléphone quand on ajoute un chant. Demandé à ce moment-là. -->
+    <uses-permission android:name="android.permission.READ_MEDIA_AUDIO"/>
+    <uses-permission
+        android:name="android.permission.READ_EXTERNAL_STORAGE"
+        android:maxSdkVersion="32"/>
+    <!-- Rappels d'événements : les afficher, et les remettre après un redémarrage. -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
     <!-- Pas de copie dans le cloud : la session ne doit pas quitter le téléphone. -->
     <application
         android:label="Authentic Sounds"
         android:allowBackup="false"
         android:usesCleartextTraffic="${plainServer}"
+        android:networkSecurityConfig="@xml/network_security"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">
         <!-- singleTask : une seule fenêtre, qu'on ouvre par l'icône, la notification
@@ -57,6 +66,13 @@
             tools:ignore="Instantiatable">
             <intent-filter>
                 <action android:name="android.intent.action.MEDIA_BUTTON"/>
+            </intent-filter>
+        </receiver>
+        <receiver android:name=".ReminderReceiver" android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED"/>
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED"/>
+                <action android:name="android.intent.action.TIME_SET"/>
             </intent-filter>
         </receiver>
         <!-- Prête une mise à jour à l'installateur, ou une partition que l'usager partage. -->

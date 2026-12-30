@@ -9,7 +9,9 @@ import '../../core/loading.dart';
 import '../../core/theme.dart';
 import '../../core/widgets.dart';
 import '../downloads/download_widgets.dart';
+import '../player/now_playing.dart';
 import '../player/player.dart';
+import '../player/queue.dart';
 import 'covers.dart';
 import 'models.dart';
 import 'repository.dart';
@@ -30,6 +32,7 @@ class WorkRow extends ConsumerWidget {
     this.among = const [],
     this.onTap,
     this.trailing,
+    this.arriving = false,
   });
 
   final Work work;
@@ -41,11 +44,18 @@ class WorkRow extends ConsumerWidget {
   final VoidCallback? onTap;
   final Widget? trailing;
 
+  /// La liste vient de s'ouvrir : elle se place sur le chant en cours.
+  final bool arriving;
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final kept = watchKept(ref, work.files);
-    return InkWell(
+    final playing = ref.watch(nowPlayingProvider(work.id));
+    final row = InkWell(
       borderRadius: BorderRadius.circular(12),
+      onLongPress: onTap == null
+          ? () => openSongOptions(context, ref, work)
+          : null,
       onTap:
           onTap ??
           () {
@@ -59,7 +69,14 @@ class WorkRow extends ConsumerWidget {
         padding: const EdgeInsets.symmetric(vertical: 7),
         child: Row(
           children: [
-            KeptBadge(kept, child: SongCover(work, radius: 11)),
+            KeptBadge(
+              kept,
+              child: PlayingCover(
+                work.id,
+                radius: 11,
+                child: SongCover(work, radius: 11),
+              ),
+            ),
             const SizedBox(width: 13),
             Expanded(
               child: Column(
@@ -69,7 +86,11 @@ class WorkRow extends ConsumerWidget {
                     work.title,
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
-                    style: body(15.5, 600),
+                    style: body(
+                      15.5,
+                      600,
+                      playing == null ? AppColors.text : AppColors.amber,
+                    ),
                   ),
                   Text(
                     work.byline,
@@ -81,6 +102,7 @@ class WorkRow extends ConsumerWidget {
                   Wrap(
                     spacing: 10,
                     children: [
+                      if (playing != null) PlayingLabel(playing),
                       if (kept != Kept.none) KeptLabel(kept),
                       if (work.audio.isNotEmpty) _mark('audio', 'Audio'),
                       if (work.score.isNotEmpty) _mark('sheet', 'Partition'),
@@ -91,11 +113,21 @@ class WorkRow extends ConsumerWidget {
               ),
             ),
             trailing ??
-                const AppIcon('right', size: 16, color: AppColors.textSoft),
+                RoundButton(
+                  'dots',
+                  'Options pour ${work.title}',
+                  () => openSongOptions(context, ref, work),
+                  color: AppColors.textSoft,
+                  iconSize: 20,
+                ),
           ],
         ),
       ),
     );
+    // Une liste où l'on coche des chants reste où elle est.
+    return among.isEmpty
+        ? row
+        : FollowPlaying(work.id, arriving: arriving, child: row);
   }
 
   Widget _mark(String icon, String label) => Row(

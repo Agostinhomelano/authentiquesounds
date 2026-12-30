@@ -9,6 +9,7 @@ import '../library/covers.dart';
 import '../library/models.dart';
 import '../library/repository.dart';
 import '../player/mini_player.dart';
+import '../player/now_playing.dart';
 import '../player/player.dart';
 import 'download_widgets.dart';
 import 'downloads.dart';
@@ -149,6 +150,7 @@ class _SongLine extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final work = ref.watch(workProvider(id)).value;
+    final playing = ref.watch(nowPlayingProvider(id));
     final transfer = Transfer(items, blocked);
     final done = transfer.status == DownloadStatus.done;
     final name = work?.title ?? 'Chant';
@@ -175,9 +177,13 @@ class _SongLine extends ConsumerWidget {
               padding: const EdgeInsets.symmetric(vertical: 7),
               child: Row(
                 children: [
-                  work == null
-                      ? Cover(id, size: 52, radius: 11)
-                      : SongCover(work, size: 52, radius: 11),
+                  PlayingCover(
+                    id,
+                    radius: 11,
+                    child: work == null
+                        ? Cover(id, size: 52, radius: 11)
+                        : SongCover(work, size: 52, radius: 11),
+                  ),
                   const SizedBox(width: 12),
                   Expanded(
                     child: Column(
@@ -187,8 +193,13 @@ class _SongLine extends ConsumerWidget {
                           name,
                           maxLines: 2,
                           overflow: TextOverflow.ellipsis,
-                          style: body(15.5, 600),
+                          style: body(
+                            15.5,
+                            600,
+                            playing == null ? AppColors.text : AppColors.amber,
+                          ),
                         ),
+                        if (playing != null) PlayingLabel(playing),
                         if (done)
                           Text(
                             [

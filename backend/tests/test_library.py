@@ -518,3 +518,29 @@ def test_scores_are_for_leaders(send, song, api, as_user, make_user, leader, adm
     type(leader).objects.filter(pk=leader.pk).update(role=Role.CHORISTE)
     leader.refresh_from_db()
     assert as_user(leader).get(f"{API}resources/{score}/files/1/").status_code == 404
+
+
+def test_several_complete_versions(send, api, admin):
+    """Un chant a plusieurs enregistrements et plusieurs partitions complètes."""
+    first = send(samples.wav(level=1), kind="AUDIO", title="Mokonzi", version_label="Concert")
+    work = first.data["work"]
+    key = str(uuid.uuid4())
+    slow = dict(kind="AUDIO", work=work, version_label="Version lente")
+    r = send(samples.wav(level=2), key=key, **slow)
+    assert r.status_code == 201, r.data
+    # La réponse s'est perdue : le même envoi revient, puis un autre contenu.
+    again = send(samples.wav(level=2), key=key, **slow)
+    assert again.status_code == 200 and again.data["id"] == r.data["id"]
+    score = send(samples.pdf(), kind="SCORE", work=work, version_label="version lente")
+    assert score.data["resource"]["version"] == r.data["resource"]["version"]
+    send(samples.pdf(2), kind="SCORE", work=work, version=first.data["resource"]["version"])
+    versions = api.get(f"{API}works/{work}/").data["versions"]
+    assert [(v["label"], v["is_original"]) for v in versions] == [
+        ("Concert", True),
+        ("Version lente", False),
+    ]
+    for version in versions:
+        assert [(r["kind"], r["scope"]) for r in version["resources"]] == [
+            ("AUDIO", "FULL"),
+            ("SCORE", "FULL"),
+        ]

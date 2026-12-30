@@ -3,10 +3,12 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../app.dart';
+import '../../core/device.dart';
 import '../../core/theme.dart';
 import '../../core/widgets.dart';
 import '../auth/session.dart';
 import '../downloads/downloads.dart';
+import '../lists/reminders.dart';
 import '../update/update_panel.dart';
 
 class SettingsPage extends ConsumerWidget {
@@ -74,8 +76,14 @@ class SettingsPage extends ConsumerWidget {
           ),
         ),
         const SizedBox(height: 18),
+        if (member != null && ref.watch(deviceProvider).canStore) ...[
+          const _Reminders(),
+          const SizedBox(height: 18),
+        ],
         if (member != null) ...[
           _Links('Compte', [
+            if (ref.watch(sessionProvider).expired)
+              ('user', 'Se reconnecter', () => openPage(context, '/login')),
             (
               'lock',
               'Changer mon mot de passe',
@@ -121,6 +129,37 @@ class SettingsPage extends ConsumerWidget {
         const UpdatePanel(),
         const VersionPanel(),
       ],
+    );
+  }
+}
+
+class _Reminders extends ConsumerWidget {
+  const _Reminders();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final choice = ref.watch(remindersProvider);
+    final reminders = ref.read(remindersProvider.notifier);
+    return Panel(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text('Rappels d’événements', style: body(16, 700, AppColors.amber)),
+          const SizedBox(height: 6),
+          for (final (label, on, change) in [
+            ('La veille à 18 h', choice.eve, reminders.setEve),
+            ('Le matin à 7 h', choice.morning, reminders.setMorning),
+          ])
+            MergeSemantics(
+              child: Row(
+                children: [
+                  Expanded(child: Text(label, style: body(15.5, 600))),
+                  Switch(value: on, onChanged: change),
+                ],
+              ),
+            ),
+        ],
+      ),
     );
   }
 }

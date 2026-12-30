@@ -40,6 +40,20 @@ Ce fichier fait foi. Toute nouvelle décision s'ajoute ici avec sa date.
 | D32 | On passe d'un onglet à l'autre en glissant le doigt | 29/12/2026 | Seulement entre les quatre onglets du bas |
 | D33 | Ouverture animée de moins de deux secondes ; lignes et images grisées pendant les chargements | 29/12/2026 | Sans mouvement si le téléphone demande de réduire les animations |
 | D34 | Les partitions sont réservées aux dirigeants et aux administrateurs | 29/12/2026 | Précise D5 et D17. Visiteurs et choristes gardent les audios et les paroles ; un choriste corrige toujours les paroles pour lui seul (D13). Django refuse les fichiers. L'image d'un chant tirée de sa partition (D12) est rendue illisible |
+| D35 | Un chant a autant de versions complètes qu'on veut : autre enregistrement, autre partition | 29/12/2026 | « Ajouter une autre version » dans l'ajout d'un chant. Chaque version a un nom. Sans paroles à elle, une version montre celles du chant |
+| D36 | Une page de partition ou une image déjà vue reste prête en mémoire | 29/12/2026 | Au plus 48 Mo de pages et 16 Mo d'images ; les pages voisines se préparent d'avance |
+| D37 | Un audio se coupe sur le téléphone avant l'envoi : début, fin, passages gênants. D'une vidéo, seul le son est gardé | 29/12/2026 | Le son est recopié sans être refait : même qualité, sans module de plus. MP3, WAV et MP4/M4A (AAC). Le fichier d'origine ne change pas. Une coupe retire tout le son du passage ; enlever un bruit mêlé aux voix demandera un modèle |
+| D38 | Le compte reste ouvert sur le téléphone, même quand la session a expiré | 29/12/2026 | Le contenu gardé reste utilisable ; seule la reconnexion rouvre le serveur. Un mot de passe changé, un compte bloqué ou « Se déconnecter » ferment vraiment. Un jeton de renouvellement reste valable jusqu'à ce que le suivant serve : une réponse perdue ne déconnecte plus |
+| D39 | Chiffrement des échanges | 29/12/2026 | Tout passe en HTTPS (TLS 1.2 ou plus), audios et images compris. Le serveur d’essai a son propre certificat, et l’application n’accepte que lui. En ligne, un certificat public le remplacera. Ce n’est pas du bout en bout : le serveur doit lire les chants pour les chercher et les distribuer. |
+| D40 | Un téléphone par compte | 29/12/2026 | Se connecter sur un téléphone ferme le précédent, au plus tard en 15 minutes. Le navigateur reste permis à côté. Le contrôle est dans Django. |
+| D41 | Audios du téléphone | 29/12/2026 | L’ajout d’un audio montre la liste des audios du téléphone, avec recherche. L’accès est demandé à ce moment-là. Le choix de fichiers reste possible, surtout pour les vidéos. |
+| D42 | Même voix, plusieurs versions | 29/12/2026 | En ajoutant un audio ou une partition, on choisit sa version : « Version 2 », « Version 3 »… autant qu’il en faut. |
+| D43 | Listes sans réseau | 29/12/2026 | Favoris, playlists et événements se modifient sans réseau. Les changements attendent sur le téléphone et partent dans l’ordre. Les renvoyer ne crée pas de doublon. |
+| D44 | Rappels d’événements | 29/12/2026 | La veille à 18 h et le jour même à 7 h, programmés par le téléphone lui-même, sans service extérieur. Réglages pour chacun, et une cloche par événement. |
+| D45 | Nouveautés sans recharger | 29/12/2026 | L’application demande les nouveautés chaque minute quand elle est ouverte, et toutes les 20 secondes dans le navigateur. |
+| D46 | Paroles pour tous | 29/12/2026 | Un dirigeant ou l’administrateur qui ajoute des paroles à un chant qui n’en a pas les donne à tous. Celles d’un choriste restent personnelles, et l’administrateur peut les donner à tous. |
+| D47 | Chant en cours | 30/12/2026 | Il est marqué dans toutes les listes, et la liste se place sur lui. En quittant le lecteur, on retrouve la page du chant qu’on entend. Le lecteur mène à la page du chant et propose le téléchargement. |
+| D48 | Dernier chant et file d’attente | 30/12/2026 | L’appareil retient le dernier chant, sa position et la suite. Il les retrouve à l’ouverture, en pause et sans rien charger. « Lire ensuite » et la file d’attente passent avant la suite de la liste. |
 
 ### Paroles
 

@@ -2,10 +2,13 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:drift/drift.dart';
-import 'package:flutter/widgets.dart' show AppLifecycleListener;
+import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/widgets.dart'
+    show AppLifecycleListener, AppLifecycleState, WidgetsBinding;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/api.dart';
+import '../../core/device.dart';
 import '../../core/storage/database.dart';
 import '../../core/text.dart';
 import '../auth/session.dart';
@@ -246,15 +249,30 @@ final libraryProvider = Provider(
   ),
 );
 
-/// Met la mémoire à jour à l'ouverture et à chaque retour dans l'application.
+/// Met la mémoire à jour à l'ouverture, à chaque retour dans l'application ou du
+/// réseau, puis régulièrement : personne n'a à recharger.
 /// Sa valeur change quand les chants changent : les écrans se relisent alors.
 class CatalogueController extends Notifier<int> {
   Future<void>? _running;
 
+  /// Sur un téléphone, plus rare : cela use un peu de batterie et de données.
+  static const _every = Duration(seconds: kIsWeb ? 20 : 60);
+
   @override
   int build() {
     final listener = AppLifecycleListener(onResume: _quietly);
-    ref.onDispose(listener.dispose);
+    final timer = Timer.periodic(_every, (_) {
+      final screen = WidgetsBinding.instance.lifecycleState;
+      if (screen == null || screen == AppLifecycleState.resumed) _quietly();
+    });
+    ref
+      ..onDispose(listener.dispose)
+      ..onDispose(timer.cancel)
+      ..listen(networkProvider, (before, now) {
+        if (before?.value == Network.none && now.value != Network.none) {
+          _quietly();
+        }
+      });
     Future.microtask(_quietly);
     return 0;
   }

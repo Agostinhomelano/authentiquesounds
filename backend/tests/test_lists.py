@@ -114,3 +114,18 @@ def test_favorites_are_not_an_ordinary_list(as_user, make_user, songs):
     assert esther.patch(one, {"title": "Autre"}).status_code == 404
     assert esther.delete(one).status_code == 404
     assert esther.post(URL, {"title": "Favoris", "kind": "FAVORITE"}).status_code == 400
+
+
+def test_the_same_list_sent_twice_is_made_once(as_user, make_user, songs):
+    esther, other = as_user(make_user("esther@exemple.cd")), as_user(make_user("autre@exemple.cd"))
+    key = str(uuid.uuid4())
+    body = {"id": key, "title": "Culte", "works": songs[:1]}
+    first, again = (esther.post(URL, body, format="json") for _ in range(2))
+    assert first.status_code == again.status_code == 201
+    assert first.data == again.data and first.data["id"] == key
+    assert SongList.objects.count() == 1
+    assert other.post(URL, body, format="json").status_code == 400
+    # Le numéro ne change plus.
+    moved = esther.patch(f"{URL}{key}/", {"id": str(uuid.uuid4()), "title": "X"}, format="json")
+    assert moved.data["id"] == key and moved.data["title"] == "X"
+    assert esther.post(URL, {"title": "Sans numéro"}, format="json").status_code == 201

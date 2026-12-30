@@ -5,6 +5,7 @@ import 'dart:io';
 
 import 'package:authentic_sounds/app.dart';
 import 'package:authentic_sounds/core/api.dart';
+import 'package:authentic_sounds/core/audio_cut.dart';
 import 'package:authentic_sounds/core/device.dart';
 import 'package:authentic_sounds/core/storage/database.dart';
 import 'package:authentic_sounds/features/auth/intro_pages.dart';
@@ -111,6 +112,28 @@ class FakeSound extends Sound {
   Future<void> dispose() async {}
 }
 
+/// Faux outil de coupe : retient les passages gardés, écrit un petit fichier.
+class FakeTools extends AudioTools {
+  FakeTools({this.video = false});
+
+  final bool video;
+  final cuts = <List<Span>>[];
+
+  @override
+  Future<AudioInfo> read(String path) async => (
+    length: const Duration(minutes: 4),
+    extension: video ? 'm4a' : 'mp3',
+    video: video,
+  );
+
+  @override
+  Future<AudioInfo> cut(String path, String to, List<Span> keep) async {
+    cuts.add(keep);
+    File(to).writeAsBytesSync(utf8.encode('coupe ${cuts.length}'));
+    return read(path);
+  }
+}
+
 /// Image PNG d'un point.
 final onePixel = base64Decode(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
@@ -164,6 +187,44 @@ class FakeDevice extends Device {
     picks.add('${mimes.join(' ')} $many');
     return chosen;
   }
+
+  @override
+  Future<List<PhoneAudio>?> audios({bool ask = true}) async {
+    if (ask && grants) allowed = true;
+    return allowed ? phone : null;
+  }
+
+  @override
+  Future<PickedFile> copyAudio(PhoneAudio audio) async =>
+      chosen.singleWhere((file) => file.name == audio.name);
+  @override
+  Future<void> openSettings() async {}
+
+  @override
+  Future<void> remind(List<Reminder> reminders) async =>
+      this.reminders = reminders;
+  @override
+  Future<void> allowReminders() async => asked++;
+  @override
+  Future<String?> openedReminder() async {
+    final route = touched;
+    touched = null;
+    return route;
+  }
+
+  @override
+  void onReminder(void Function() opened) => onTouch = opened;
+
+  /// Les rappels programmés, et celui qu'on touche.
+  List<Reminder>? reminders;
+  var asked = 0;
+  String? touched;
+  void Function()? onTouch;
+
+  /// Les audios du téléphone, et l'accord de la personne.
+  List<PhoneAudio> phone = const [];
+  var allowed = true;
+  var grants = true;
 
   /// Ce que la personne choisit dans ses fichiers.
   List<PickedFile> chosen = const [];
@@ -399,6 +460,8 @@ Future<void> startApp(
   FakeSound? sound,
   QueryExecutor? memory,
   FakeDevice? device,
+  FakeSound? preview,
+  FakeTools? tools,
   DownloadsController? downloads,
   Future<Uint8List?> Function()? picture,
   Duration opening = Duration.zero,
@@ -415,6 +478,8 @@ Future<void> startApp(
       overrides: [
         openingTimeProvider.overrideWithValue(opening),
         soundProvider.overrideWithValue(sound ?? FakeSound()),
+        newSoundProvider.overrideWithValue(() => preview ?? FakeSound()),
+        audioToolsProvider.overrideWithValue(tools ?? FakeTools()),
         deviceProvider.overrideWithValue(device ?? FakeDevice()),
         if (picture != null) picturePickerProvider.overrideWithValue(picture),
         if (downloads != null) downloadsProvider.overrideWith(() => downloads),

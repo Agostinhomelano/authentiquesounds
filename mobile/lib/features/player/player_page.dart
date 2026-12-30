@@ -1,12 +1,14 @@
 import 'dart:math';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../app.dart';
 import '../../core/theme.dart';
 import '../../core/widgets.dart';
 import '../auth/session.dart';
+import '../downloads/download_widgets.dart';
 import '../library/covers.dart';
 import '../library/models.dart';
 import '../library/my_lyrics.dart';
@@ -16,35 +18,77 @@ import 'player.dart';
 class PlayerPage extends ConsumerWidget {
   const PlayerPage({super.key});
 
+  /// Le chant de la page sous le lecteur, si la lecture est partie de là.
+  static bool _follows(GoRouter router, PlayerController player, int fromTop) {
+    final pages = openedPages(router).reversed;
+    final path = pages.elementAtOrNull(fromTop) ?? '';
+    final song = RegExp(r'^/song/([^/]+)$').firstMatch(path)?[1];
+    return song != null && player.heard(song);
+  }
+
+  /// La lecture a continué avec un autre chant : en quittant le lecteur, on
+  /// retrouve la page de celui qu'on entend.
+  void _leave(BuildContext context, WidgetRef ref) {
+    final router = GoRouter.of(context);
+    final player = ref.read(playerProvider.notifier);
+    final id = ref.read(playerProvider)?.work.id;
+    if (id == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final pages = openedPages(router);
+      if (pages.length > 1 &&
+          pages.last != '/song/$id' &&
+          _follows(router, player, 0)) {
+        router.replace('/song/$id');
+      }
+    });
+  }
+
+  void _openSong(BuildContext context, PlayerController player, String id) =>
+      _follows(GoRouter.of(context), player, 1)
+      ? goBack(context)
+      : openPage(context, '/song/$id');
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final now = ref.watch(playerProvider);
     final player = ref.read(playerProvider.notifier);
-    return AppPage(
-      wood: 420,
-      children: [
-        Row(
-          children: [
-            RoundButton('down', 'Réduire le lecteur', () => goBack(context)),
-            Expanded(
-              child: Text(
-                'Lecture',
-                textAlign: TextAlign.center,
-                style: body(14.5, 700),
+    return PopScope(
+      onPopInvokedWithResult: (left, _) {
+        if (left) _leave(context, ref);
+      },
+      child: AppPage(
+        wood: 420,
+        children: [
+          Row(
+            children: [
+              RoundButton('down', 'Réduire le lecteur', () => goBack(context)),
+              const SizedBox(width: 44),
+              Expanded(
+                child: Text(
+                  'Lecture',
+                  textAlign: TextAlign.center,
+                  style: body(14.5, 700),
+                ),
               ),
-            ),
-            if (now == null)
-              const SizedBox(width: 44)
-            else
-              HeartButton(now.work.id),
-          ],
-        ),
-        const SizedBox(height: 18),
-        if (now == null)
-          const InfoPanel('Aucun chant en cours de lecture.')
-        else
-          ..._content(context, now, player),
-      ],
+              if (now == null)
+                const SizedBox(width: 88)
+              else ...[
+                RoundButton(
+                  'queue',
+                  'File d’attente',
+                  () => openPage(context, '/queue'),
+                ),
+                HeartButton(now.work.id),
+              ],
+            ],
+          ),
+          const SizedBox(height: 18),
+          if (now == null)
+            const InfoPanel('Aucun chant en cours de lecture.')
+          else
+            ..._content(context, now, player),
+        ],
+      ),
     );
   }
 
@@ -54,10 +98,24 @@ class PlayerPage extends ConsumerWidget {
     PlayerController player,
   ) {
     final cover = min(272.0, MediaQuery.sizeOf(context).height * .32);
+    void openSong() => _openSong(context, player, now.work.id);
     return [
-      Center(child: SongCover(now.work, size: cover, radius: 24)),
+      Center(
+        child: GestureDetector(
+          excludeFromSemantics: true,
+          onTap: openSong,
+          child: SongCover(now.work, size: cover, radius: 24),
+        ),
+      ),
       const SizedBox(height: 20),
-      Semantics(header: true, child: Text(now.work.title, style: title(29))),
+      InkWell(
+        borderRadius: BorderRadius.circular(12),
+        onTap: openSong,
+        child: Semantics(
+          header: true,
+          child: Text(now.work.title, style: title(29)),
+        ),
+      ),
       const SizedBox(height: 4),
       Text(now.subtitle, style: body(14.5, 500, AppColors.textSoft)),
       const SizedBox(height: 18),
@@ -89,7 +147,16 @@ class PlayerPage extends ConsumerWidget {
         ],
       ),
       const SizedBox(height: 22),
+      SongDownloadButton(now.work, now.version),
+      const SizedBox(height: 10),
       _LyricsButton(now.work, now.version),
+      const SizedBox(height: 10),
+      AppButton(
+        'Page du chant',
+        icon: 'music',
+        secondary: true,
+        onPressed: openSong,
+      ),
     ];
   }
 }
@@ -103,16 +170,17 @@ class _LyricsButton extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final exists =
-        version.lyrics != null ||
+    final mine =
         ref.watch(sessionProvider).member != null &&
-            ref.watch(myLyricsProvider).value?.of(version.id) != null;
+        ref.watch(myLyricsProvider).value?.of(version.id) != null;
+    final words = work.wordsOf(version, mine: mine);
+    final exists = mine || words.lyrics != null;
     return AppButton(
       exists ? 'Paroles' : 'Ajouter des paroles',
       icon: 'text',
       secondary: true,
       onPressed: () => exists
-          ? openPage(context, '/song/${work.id}/lyrics/${version.id}')
+          ? openPage(context, '/song/${work.id}/lyrics/${words.id}')
           : addLyrics(context, ref, work, version),
     );
   }

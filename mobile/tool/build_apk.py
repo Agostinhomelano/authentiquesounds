@@ -1,11 +1,15 @@
 """Fabrique l'APK à donner aux membres.
 
-    python tool/build_apk.py http://10.176.12.116:8090
+    python tool/build_apk.py https://10.176.12.116:8090
+
+Avec le certificat du serveur d'essai (manage.py make_certificate), l'application
+n'accepte que ce serveur. Pour un serveur en ligne, ajoute --public.
 
 Les pièces de Flutter sont prises dans le cache du PC, pas sur Internet : elles
 pèsent 87 Mo. Elles sont rangées une fois à côté de Flutter.
 """
 
+import base64
 import os
 import shutil
 import subprocess
@@ -49,7 +53,14 @@ def embedding_dependencies():
     return text[start : text.index("</dependencies>") + len("</dependencies>")]
 
 
-def main(server):
+def authority():
+    file = HERE.parent / "backend/.secrets/tls/authority.pem"
+    return base64.b64encode(file.read_bytes()).decode()
+
+
+def main(server, public=False):
+    if not server.startswith("https://"):
+        sys.exit("L'adresse doit commencer par https:// : tout passe chiffré.")
     is_library = lambda name: name.startswith("lib/")  # noqa: E731
     piece("arm64_v8a_release", ENGINE / "android-arm64-release/flutter.jar", is_library)
     piece("armeabi_v7a_release", ENGINE / "android-arm-release/flutter.jar", is_library)
@@ -65,6 +76,7 @@ def main(server):
             *("build", "apk", "--release", "--no-pub"),
             *("--target-platform", "android-arm,android-arm64"),
             f"--dart-define=API_URL={server}",
+            *([] if public else [f"--dart-define=SERVER_CA={authority()}"]),
         ],
         cwd=HERE,
         env={**os.environ, "FLUTTER_STORAGE_BASE_URL": STORE.as_uri()},
@@ -73,4 +85,4 @@ def main(server):
 
 
 if __name__ == "__main__":
-    main(sys.argv[1])
+    main(sys.argv[1], public="--public" in sys.argv)

@@ -276,6 +276,30 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('deux versions complètes partagent les paroles', (tester) async {
+    final both = song();
+    (both['versions'] as List).add({
+      'id': 'v2',
+      'label': 'Version lente',
+      'key_signature': '',
+      'arranger': '',
+      'resources': [resource('r5', 'AUDIO')],
+    });
+    final fake = server({
+      'GET works/changes/': (_) => (200, changes([both])),
+    });
+    await startApp(tester, fake, MemoryStore(visitor));
+    await tapText(tester, 'Grâce infinie');
+    expect(find.text('2 disponibles'), findsOneWidget);
+    await tapText(tester, 'Version lente');
+    expect(find.byTooltip('Écouter Complet'), findsOneWidget);
+    expect(find.text('Ajouter des paroles'), findsNothing);
+    await capture(tester, 'versions-chant');
+    await tapText(tester, 'Lire les paroles');
+    expect(find.textContaining('Ta grâce m’a trouvé'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('recherche : attend la fin de la frappe et filtre', (
     tester,
   ) async {
@@ -427,6 +451,81 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Grâce infinie'), findsNothing);
     expect(find.text('Nouveau chant'), findsOneWidget);
+  });
+
+  testWidgets('un nouveau chant arrive tout seul', (tester) async {
+    var songs = [song()];
+    var seq = 1;
+    final fake = server({
+      'GET works/changes/': (_) => (200, changes(songs, seq: seq)),
+    });
+    await startApp(tester, fake, MemoryStore(visitor));
+    songs = [song(), song(id: 'w2', title: 'Nzambe malamu')];
+    seq = 2;
+    expect(find.text('Nzambe malamu'), findsNothing);
+    await tester.pump(const Duration(seconds: 61));
+    await tester.pumpAndSettle();
+    expect(find.text('Nzambe malamu'), findsOneWidget);
+  });
+
+  testWidgets('session expirée : le compte reste ouvert sur le téléphone', (
+    tester,
+  ) async {
+    var open = false;
+    final fake = server({
+      'POST auth/refresh/': (_) => open
+          ? (200, tokens)
+          : (401, {'detail': 'Expirée.', 'code': 'token_not_valid'}),
+      'POST auth/login/': (_) {
+        open = true;
+        return (200, tokens);
+      },
+      'GET me/': (_) => open ? (200, member()) : (401, {'detail': 'Non.'}),
+      'GET lists/': (_) => open ? (200, <Object>[]) : (401, {'detail': 'Non.'}),
+    });
+    final store = MemoryStore({
+      ...visitor,
+      'refresh_token': 'r0',
+      'member': jsonEncode(member()),
+    });
+    await startApp(tester, fake, store);
+    expect(find.text('Bonjour Esther'), findsOneWidget);
+    expect(find.text('Grâce infinie'), findsWidgets);
+    expect(store.values.keys, containsAll(['member']));
+    expect(store.values['refresh_token'], isNull);
+    await capture(tester, 'session-expiree');
+    await tapText(tester, 'Se reconnecter');
+    expect(find.text(member()['email'] as String), findsOneWidget);
+    await tester.enterText(find.byType(TextField).last, 'motdepasse');
+    await tapText(tester, 'Se connecter');
+    expect(find.text('Bonjour Esther'), findsOneWidget);
+    expect(find.text('Se reconnecter'), findsNothing);
+  });
+
+  testWidgets('session fermée exprès : le compte quitte le téléphone', (
+    tester,
+  ) async {
+    final fake = server({
+      'POST auth/refresh/': (_) => (
+        401,
+        {
+          'detail': 'Ton compte est maintenant ouvert sur un autre téléphone.',
+          'code': 'session_closed',
+        },
+      ),
+      'GET me/': (_) => (401, {'detail': 'Non.'}),
+      'GET lists/': (_) => (401, {'detail': 'Non.'}),
+    });
+    final store = MemoryStore({
+      ...visitor,
+      'refresh_token': 'r0',
+      'member': jsonEncode(member()),
+    });
+    await startApp(tester, fake, store);
+    expect(find.text('Bienvenue'), findsOneWidget);
+    expect(find.textContaining('sur un autre téléphone'), findsOneWidget);
+    await capture(tester, 'autre-telephone');
+    expect(store.values.keys, ['intro_seen']);
   });
 
   testWidgets('profil, puis déconnexion', (tester) async {

@@ -215,7 +215,7 @@ class ChoiceRow extends StatelessWidget {
   final String text;
   final String? details;
   final bool selected;
-  final VoidCallback onTap;
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) => Semantics(

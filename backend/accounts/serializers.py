@@ -4,6 +4,7 @@ from rest_framework import serializers
 
 from organizations.models import Community, Ministry
 
+from . import services
 from .models import LeaderRequest, Level, Role, RoleChange, Sex, User, normalize_phone
 
 
@@ -183,7 +184,12 @@ class ResetPasswordSerializer(CodeSerializer):
     password = serializers.CharField(write_only=True, max_length=128, trim_whitespace=False)
 
 
+class VerifyEmailSerializer(CodeSerializer):
+    device = serializers.ChoiceField(services.Device.choices, required=False, default="")
+
+
 class LoginSerializer(serializers.Serializer):
+    device = serializers.ChoiceField(services.Device.choices, required=False, default="")
     email = serializers.EmailField()
     password = serializers.CharField(write_only=True, max_length=128, trim_whitespace=False)
 
@@ -191,6 +197,25 @@ class LoginSerializer(serializers.Serializer):
 class ChangePasswordSerializer(serializers.Serializer):
     current_password = serializers.CharField(write_only=True, max_length=128, trim_whitespace=False)
     password = serializers.CharField(write_only=True, max_length=128, trim_whitespace=False)
+
+
+class RefreshSerializer(serializers.Serializer):
+    refresh = serializers.CharField()
+    access = serializers.CharField(read_only=True)
+    device = serializers.ChoiceField(
+        services.Device.choices, required=False, default="", write_only=True
+    )
+
+    def validate(self, attrs):
+        return services.renew(attrs["refresh"], attrs["device"])
+
+
+class LogoutSerializer(serializers.Serializer):
+    refresh = serializers.CharField(write_only=True)
+
+    def validate(self, attrs):
+        services.log_out(attrs["refresh"])
+        return {}
 
 
 class TokensSerializer(serializers.Serializer):

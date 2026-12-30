@@ -98,3 +98,19 @@ def test_words_for_a_song_without_lyrics(song, api, as_user, make_user, admin): 
     assert admin.post(f"{API}lyrics/copies/{copy['id']}/publish/").status_code == 200
     found = api.get(f"{API}works/{work}/").data
     assert found["has_lyrics"] and not LyricsCopy.objects.exists()
+
+
+def test_leader_adds_words_for_all(song, api, as_user, leader, admin):  # noqa: F811
+    """L'envoi exact de l'application : sans fichier, dans un chant déjà choisi."""
+    [version] = api.get(f"{API}works/{song['work']}/").data["versions"]
+    data = {
+        "kind": "LYRICS", "work": song["work"], "version": version["id"],
+        "text": "Pour nous tous", "translation": "", "similar_choice": "DISTINCT",
+    }  # fmt: skip
+    key = {"HTTP_IDEMPOTENCY_KEY": "7d0f2a53-52a5-4c1b-9d0f-1f2f3a4b5c6d"}
+    author = as_user(leader)
+    for status in (201, 200):
+        sent = author.post(f"{API}contributions/", data, format="multipart", **key)
+        assert sent.status_code == status, sent.data
+    found = api.get(f"{API}works/{song['work']}/").data
+    assert found["has_lyrics"] and not LyricsCopy.objects.exists()

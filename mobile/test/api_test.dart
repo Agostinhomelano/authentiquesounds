@@ -50,11 +50,26 @@ void main() {
   test('une session refusée est oubliée et signalée', () async {
     final server = rotating(refreshReply: (401, {'detail': 'Fermée.'}));
     final store = MemoryStore({'refresh_token': 'r1'});
-    var lost = 0;
-    final api = ApiClient(server.client, store)..onSessionLost = () => lost++;
-    await expectLater(api.get('me/'), throwsA(isA<ApiException>()));
-    expect(lost, 1);
+    final lost = <bool>[];
+    final api = ApiClient(server.client, store)
+      ..onSessionLost = (_, {required closed}) => lost.add(closed);
+    await expectLater(
+      api.get('me/'),
+      throwsA(isA<ApiException>().having((e) => e.code, 'code', 'signed_out')),
+    );
+    expect(lost, [false]);
     expect(store.values, isEmpty);
+  });
+
+  test('une session fermée exprès se distingue', () async {
+    final server = rotating(
+      refreshReply: (401, {'detail': 'Fermée.', 'code': 'session_closed'}),
+    );
+    final lost = <bool>[];
+    final api = ApiClient(server.client, MemoryStore({'refresh_token': 'r1'}))
+      ..onSessionLost = (_, {required closed}) => lost.add(closed);
+    await expectLater(api.get('me/'), throwsA(isA<ApiException>()));
+    expect(lost, [true]);
   });
 
   test('une coupure réseau ne ferme jamais la session', () async {

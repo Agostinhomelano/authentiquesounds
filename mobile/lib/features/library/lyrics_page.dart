@@ -189,10 +189,10 @@ class _LyricsPageState extends ConsumerState<LyricsPage> {
                 lyrics,
                 text,
                 translation,
-                forAll:
-                    lyrics != null &&
-                    (member.isAdministrator ||
-                        (mine?.editable.contains(lyrics.id) ?? false)),
+                forAll: lyrics == null
+                    ? member.canPublish
+                    : member.isAdministrator ||
+                          (mine?.editable.contains(lyrics.id) ?? false),
               ),
             ),
           if (own)
@@ -224,12 +224,12 @@ class _LyricsPageState extends ConsumerState<LyricsPage> {
       text: text,
       translation: translation,
       actions: [
-        if (forAll && lyrics != null)
+        if (forAll)
           (
             label: 'Enregistrer pour tous',
             done: 'Paroles mises à jour pour tous.',
             save: (text, translation) =>
-                mine.saveForAll(version, lyrics, text, translation),
+                mine.saveForAll(work, version, lyrics, text, translation),
           ),
         (
           label: forAll ? 'Enregistrer pour moi' : 'Enregistrer',

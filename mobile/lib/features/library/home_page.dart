@@ -29,7 +29,7 @@ class HomePage extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final member = ref.watch(sessionProvider).member;
+    final Session(:member, :expired, :notice) = ref.watch(sessionProvider);
     return AppPage(
       wood: 300,
       onRefresh: () => refreshSongs(context, ref),
@@ -50,6 +50,22 @@ class HomePage extends ConsumerWidget {
         ),
         const SizedBox(height: 2),
         Text('Que chantons-nous ?', style: title(30)),
+        if (expired || notice != null) ...[
+          const SizedBox(height: 14),
+          Panel(
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    notice ?? 'Reconnecte-toi pour recevoir les nouveautés.',
+                    style: body(14, 500, AppColors.textSoft),
+                  ),
+                ),
+                LinkButton('Se reconnecter', () => openPage(context, '/login')),
+              ],
+            ),
+          ),
+        ],
         const SizedBox(height: 20),
         Semantics(
           button: true,

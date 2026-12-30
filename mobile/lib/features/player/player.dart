@@ -1,9 +1,11 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/api.dart';
 import '../../core/device.dart';
+import '../../core/storage/database.dart';
 import '../downloads/downloads.dart';
 import '../library/models.dart';
 import '../library/repository.dart';
@@ -19,6 +21,7 @@ class Playback {
     this.loading = true,
     this.finished = false,
     this.failed = false,
+    this.resting = false,
     this.realDuration,
   });
 
@@ -29,6 +32,9 @@ class Playback {
   final bool loading;
   final bool finished;
   final bool failed;
+
+  /// Retrouvé tel qu'on l'avait laissé : rien n'est encore chargé.
+  final bool resting;
   final Duration? realDuration;
 
   /// Durée lue dans le fichier, ou celle du serveur en attendant.
@@ -51,6 +57,7 @@ class Playback {
     loading: loading ?? this.loading,
     finished: finished ?? this.finished,
     failed: failed ?? this.failed,
+    resting: resting,
     realDuration: realDuration ?? this.realDuration,
   );
 }
@@ -83,7 +90,114 @@ class PlayerController extends Notifier<Playback?> {
   /// Une liste (bibliothèque, playlist, recherche…) dont on ouvre un chant.
   void offer(Iterable<String> songs) => _offered = songs.toList();
 
+  /// Les chants passés dans le lecteur depuis le dernier chant ouvert.
+  final _heard = <String>{};
+  bool heard(String work) => _heard.contains(work);
+
+  /// Ceux que la personne a choisis pour la suite : ils passent avant la liste.
+  final _picked = <String>{};
+
   int get _place => _queue.indexOf(state?.work.id ?? '');
+
+  /// Ce qui se jouera après le chant en cours.
+  List<String> get upcoming => _place < 0 ? [] : _queue.sublist(_place + 1);
+
+  /// Met un chant juste après celui-ci, ou après ceux déjà choisis.
+  void enqueue(String work, {required bool first}) {
+    final now = state;
+    if (now?.work.id == work) return;
+    _picked.add(work);
+    if (now == null) {
+      _queue = [work];
+      _heard
+        ..clear()
+        ..add(work);
+      unawaited(_go([work]));
+      return;
+    }
+    final next = upcoming..remove(work);
+    next.insert(first ? 0 : next.takeWhile(_picked.contains).length, work);
+    _setNext(next);
+  }
+
+  void removeNext(String work) => _setNext(upcoming..remove(work));
+
+  /// Déplace un chant de la suite ; sans `before`, il passe en dernier.
+  void moveNext(String work, {String? before}) {
+    final next = upcoming..remove(work);
+    final place = before == null ? -1 : next.indexOf(before);
+    _setNext(next..insert(place < 0 ? next.length : place, work));
+  }
+
+  /// Joue tout de suite un chant de la suite.
+  Future<void> jumpTo(String work) async {
+    final place = _queue.indexOf(work);
+    if (place >= 0) await _go(_queue.sublist(place));
+  }
+
+  void _setNext(List<String> next) {
+    if (_place < 0) return;
+    _queue = [..._queue.take(_place + 1), ...next];
+    _picked.retainAll(next);
+    state = state?.copy();
+    _keepSong();
+  }
+
+  PlayerMemory? _memory;
+  Duration _keptAt = Duration.zero;
+
+  /// Où en est le chant, même s'il n'est pas encore chargé.
+  Duration get at => state?.resting ?? false ? _resume : _sound.position;
+
+  /// Retrouve le dernier chant, en pause là où il s'était arrêté. Ne charge
+  /// rien : ni bruit, ni forfait. À partir de là, le lecteur retient tout.
+  Future<void> restore(PlayerMemory memory) async {
+    _memory = memory;
+    final kept = await memory.read();
+    if (kept == null || !ref.mounted) return;
+    final work = await ref.read(libraryProvider).work(kept.work);
+    // La personne a déjà lancé autre chose.
+    if (work == null || !ref.mounted || state != null || _load > 0) return;
+    Playback? found;
+    for (final version in work.versions) {
+      for (final audio in version.audios) {
+        if (audio.id == kept.audio) found = Playback(work, version, audio);
+      }
+    }
+    final same = found != null;
+    found ??= _pick(work, null);
+    if (found == null) return;
+    _queue = kept.queue.contains(work.id) ? kept.queue : [work.id];
+    _picked.addAll(kept.picked);
+    _heard.add(work.id);
+    _resume = same ? kept.at : Duration.zero;
+    state = Playback(
+      found.work,
+      found.version,
+      found.audio,
+      loading: false,
+      resting: true,
+    );
+  }
+
+  void _keepSong() {
+    final now = state;
+    if (now == null) return;
+    unawaited(
+      _memory?.keepSong(now.work.id, now.audio.id, _queue, [..._picked]),
+    );
+    _keepPlace();
+  }
+
+  void _keepPlace() {
+    final now = state;
+    if (now == null) return;
+    _keptAt = !_ready ? _resume : _sound.position;
+    unawaited(
+      _memory?.keepPlace(now.audio.id, now.finished ? Duration.zero : _keptAt),
+    );
+  }
+
   bool get hasNext => _place >= 0 && _place < _queue.length - 1;
   bool get hasPrevious => _place > 0;
 
@@ -93,7 +207,7 @@ class PlayerController extends Notifier<Playback?> {
 
   /// Revient au début du chant, ou au chant d'avant si on vient de commencer.
   Future<void> previous() async {
-    if (hasPrevious && _sound.position < const Duration(seconds: 3)) {
+    if (hasPrevious && at < const Duration(seconds: 3)) {
       await _go(_queue.sublist(0, _place).reversed);
     } else {
       await seek(Duration.zero);
@@ -118,10 +232,12 @@ class PlayerController extends Notifier<Playback?> {
           continue;
         }
       }
+      _heard.add(id);
       return _start(found, Duration.zero, play: true);
     }
     // Rien d'écoutable sans Internet : après un appui, le lecteur le dit.
     if (missing != null && !alone) {
+      _heard.add(missing.work.id);
       await _start(missing, Duration.zero, play: true);
     }
   }
@@ -147,6 +263,12 @@ class PlayerController extends Notifier<Playback?> {
       // Pendant un chargement, c'est lui qui annonce son échec.
       _sound.errors.listen((_) {
         if (_ready) unawaited(_switchSource());
+      }),
+      _sound.positions.listen((position) {
+        // Assez souvent pour reprendre au bon endroit après un arrêt brutal.
+        if (_ready && (position - _keptAt).abs() > const Duration(seconds: 5)) {
+          _keepPlace();
+        }
       }),
       _sound.durations.listen((duration) {
         if (_ready && duration != null) {
@@ -178,6 +300,7 @@ class PlayerController extends Notifier<Playback?> {
       loading: sound.loading,
       finished: sound.finished,
     );
+    if (sound.playing != now.playing || ended) _keepPlace();
     if (ended && hasNext) {
       unawaited(_go(_queue.sublist(_place + 1), alone: true));
     }
@@ -213,9 +336,18 @@ class PlayerController extends Notifier<Playback?> {
   /// Écoute une voix. Si elle est déjà dans le lecteur, elle continue.
   Future<void> open(WorkDetail work, Version version, Resource audio) async {
     final now = state;
+    final chosen = upcoming.where(_picked.contains).toList()..remove(work.id);
     _queue = _offered.contains(work.id) ? _offered : [work.id];
+    if (chosen.isNotEmpty) {
+      _queue = [..._queue.where((id) => !chosen.contains(id))];
+      _queue.insertAll(_queue.indexOf(work.id) + 1, chosen);
+    }
+    _heard
+      ..clear()
+      ..add(work.id);
     if (now != null && now.audio.sameAs(audio) && !now.failed) {
       state = now.copy();
+      _keepSong();
       if (!now.playing && !now.loading) await toggle();
       return;
     }
@@ -232,7 +364,7 @@ class PlayerController extends Notifier<Playback?> {
         audio.syncGroup != null && audio.syncGroup == now.audio.syncGroup;
     await _start(
       Playback(now.work, now.version, audio),
-      together && !now.finished ? _sound.position : Duration.zero,
+      together && !now.finished ? at : Duration.zero,
       play: now.playing || now.loading || now.finished || now.failed,
     );
   }
@@ -249,6 +381,8 @@ class PlayerController extends Notifier<Playback?> {
     _resume = position;
     _switched = switched;
     state = next;
+    _picked.remove(next.work.id);
+    _keepSong();
     try {
       await _sound.pause();
       if (load != _load) return;
@@ -293,7 +427,7 @@ class PlayerController extends Notifier<Playback?> {
   Future<void> toggle() async {
     final now = state;
     if (now == null) return;
-    if (now.failed) return retry();
+    if (now.failed || now.resting) return retry();
     if (!_ready) return;
     if (now.playing) return _sound.pause();
     if (now.finished) await _sound.seek(Duration.zero);
@@ -313,28 +447,54 @@ class PlayerController extends Notifier<Playback?> {
 
   Future<void> seek(Duration position) async {
     final now = state;
-    if (now == null || !_ready) return;
+    if (now == null || !_ready && !now.resting) return;
     final end = now.duration;
-    await _sound.seek(
-      position < Duration.zero
-          ? Duration.zero
-          : position > end
-          ? end
-          : position,
-    );
+    final place = position < Duration.zero
+        ? Duration.zero
+        : position > end
+        ? end
+        : position;
+    if (now.resting) {
+      _resume = place;
+      ref.invalidate(positionProvider);
+    } else {
+      await _sound.seek(place);
+    }
+    _keepPlace();
     // L'écran verrouillé compte le temps seul : on lui signale le saut.
     state = state?.copy();
   }
 
-  Future<void> forward() => seek(_sound.position + step);
-  Future<void> back() => seek(_sound.position - step);
+  Future<void> forward() => seek(at + step);
+  Future<void> back() => seek(at - step);
 
   /// Compte fermé : ses fichiers ne servent plus avant la reconnexion.
   Future<void> closeKept() async {
     if (_kept && state != null) await close();
   }
 
+  /// L'application se ferme : le chant reste, prêt à reprendre.
+  Future<void> rest() async {
+    final now = state;
+    if (now == null || now.resting) return;
+    _keepPlace();
+    _resume = now.finished ? Duration.zero : _keptAt;
+    _load++;
+    _ready = false;
+    state = Playback(
+      now.work,
+      now.version,
+      now.audio,
+      loading: false,
+      resting: true,
+      realDuration: now.realDuration,
+    );
+    await _sound.stop();
+  }
+
+  /// Ferme le lecteur. Le chant reviendra à la prochaine ouverture.
   Future<void> close() async {
+    _keepPlace();
     _load++;
     _ready = false;
     state = null;
@@ -349,11 +509,83 @@ final playerProvider = NotifierProvider<PlayerController, Playback?>(
 /// Position à part : elle change sans cesse, seule la barre se redessine.
 final positionProvider = StreamProvider.autoDispose<Duration>((ref) async* {
   final sound = ref.watch(soundProvider);
-  yield sound.position;
-  yield* sound.positions;
+  final player = ref.read(playerProvider.notifier);
+  yield player.at;
+  yield* sound.positions.map((_) => player.at);
 });
 
 String clock(Duration time) {
   final seconds = time.inSeconds;
   return '${seconds ~/ 60}:${'${seconds % 60}'.padLeft(2, '0')}';
 }
+
+typedef KeptSong = ({
+  String work,
+  String audio,
+  Duration at,
+  List<String> queue,
+  List<String> picked,
+});
+
+/// Le dernier chant du lecteur, sa position et sa suite, sur cet appareil.
+class PlayerMemory {
+  const PlayerMemory(this._db);
+
+  final AppDatabase _db;
+
+  Future<KeptSong?> read() async {
+    try {
+      final song = await _db.readSheet('player');
+      if (song == null) return null;
+      final json = jsonDecode(song) as Map<String, dynamic>;
+      final place = (await _db.readSheet('player-at'))?.split(' ');
+      return (
+        work: json['work'] as String,
+        audio: json['audio'] as String,
+        at: Duration(
+          milliseconds: place?.first == json['audio']
+              ? int.parse(place!.last)
+              : 0,
+        ),
+        queue: (json['queue'] as List).cast<String>(),
+        picked: (json['picked'] as List).cast<String>(),
+      );
+    } on Object {
+      return null; // Une mémoire illisible ne bloque pas l'ouverture.
+    }
+  }
+
+  Future<void> keepSong(
+    String work,
+    String audio,
+    List<String> queue,
+    List<String> picked,
+  ) => _keep(
+    'player',
+    jsonEncode({
+      'work': work,
+      'audio': audio,
+      'queue': queue,
+      'picked': picked,
+    }),
+  );
+
+  /// À part : la position change sans cesse, la suite presque jamais.
+  Future<void> keepPlace(String audio, Duration at) =>
+      _keep('player-at', '$audio ${at.inMilliseconds}');
+
+  Future<void> _keep(String name, String value) async {
+    try {
+      await _db.keepSheet(name, value);
+    } on Object {
+      // Téléphone plein : l'écoute compte plus que son souvenir.
+    }
+  }
+}
+
+/// Relie le lecteur à sa mémoire, à l'ouverture de l'application.
+final playerMemoryLinkProvider = Provider<void>((ref) {
+  final memory = PlayerMemory(ref.watch(databaseProvider));
+  final player = ref.watch(playerProvider.notifier);
+  unawaited(Future.microtask(() => player.restore(memory)));
+});

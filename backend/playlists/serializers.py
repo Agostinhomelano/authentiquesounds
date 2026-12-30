@@ -10,6 +10,10 @@ MAX_FAVORITES = 1000
 
 
 class SongListSerializer(serializers.ModelSerializer):
+    id = serializers.UUIDField(
+        required=False,
+        help_text="Choisi par l'appareil : envoyer deux fois la même liste n'en crée qu'une.",
+    )
     works = serializers.ListField(
         child=serializers.UUIDField(),
         required=False,
@@ -66,6 +70,7 @@ class SongListSerializer(serializers.ModelSerializer):
 
     @transaction.atomic
     def update(self, song_list, data):
+        data.pop("id", None)
         works = data.pop("works", None)
         song_list = super().update(song_list, data)
         if works is not None:

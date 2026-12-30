@@ -43,7 +43,11 @@ class MiniPlayer extends ConsumerWidget {
                         style: body(14.5, 600),
                       ),
                       Text(
-                        now.failed ? 'Lecture impossible' : now.subtitle,
+                        now.failed
+                            ? 'Lecture impossible'
+                            : now.resting && player.at > Duration.zero
+                            ? 'Reprendre à ${clock(player.at)}'
+                            : now.subtitle,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: body(

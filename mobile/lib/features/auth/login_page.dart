@@ -56,7 +56,9 @@ class LoginPage extends ConsumerStatefulWidget {
 }
 
 class _LoginPageState extends ConsumerState<LoginPage> with FormSending {
-  final _email = TextEditingController();
+  late final _email = TextEditingController(
+    text: ref.read(sessionProvider).member?.email,
+  );
   final _password = TextEditingController();
 
   @override

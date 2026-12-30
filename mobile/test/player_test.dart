@@ -1,6 +1,7 @@
 import 'package:authentic_sounds/app.dart';
 import 'package:authentic_sounds/core/device.dart';
 import 'package:authentic_sounds/features/downloads/downloads.dart';
+import 'package:authentic_sounds/features/library/home_page.dart';
 import 'package:authentic_sounds/features/library/models.dart';
 import 'package:authentic_sounds/features/library/song_page.dart';
 import 'package:authentic_sounds/features/player/player.dart';
@@ -265,6 +266,87 @@ void main() {
     await tester.tap(find.byTooltip('Fermer le lecteur'));
     await tester.pumpAndSettle();
     expect(find.text('Alto · Arrangement original'), findsNothing);
+  });
+
+  testWidgets('on retrouve partout le chant en cours', (tester) async {
+    final sound = FakeSound();
+    final fake = FakeServer({
+      'GET works/changes/': (_) => (
+        200,
+        changes([
+          for (var i = 10; i < 26; i++)
+            {
+              ...song(resources: [resource('s$i', 'AUDIO', voice: 'S')]),
+              'id': 'w$i',
+              'title': 'Chant $i',
+            },
+        ]),
+      ),
+      'GET categories/': (_) => (200, <Object>[]),
+    });
+    await startApp(
+      tester,
+      fake,
+      MemoryStore({'intro_seen': '1'}),
+      sound: sound,
+    );
+    Future<void> tap(Finder what) async {
+      await tester.tap(what);
+      await tester.pumpAndSettle();
+    }
+
+    Finder on(Type page, String text) =>
+        find.descendant(of: find.byType(page), matching: find.text(text));
+    String title() =>
+        tester.widget<SongPage>(find.byType(SongPage)).id.substring(1);
+    await tap(find.text('Bibliothèque'));
+    await tap(on(LibraryPage, 'Chant 10'));
+    expect(find.text('En lecture'), findsNothing);
+    await tap(find.text('Soprano'));
+    expect(find.text('Télécharger'), findsOneWidget);
+    await tester.ensureVisible(find.text('Page du chant'));
+    await tester.pumpAndSettle();
+    await capture(tester, 'lecteur-boutons');
+    await tap(find.text('Page du chant'));
+    expect(title(), '10');
+    expect(find.text('En lecture'), findsOneWidget);
+    await capture(tester, 'fiche-en-lecture');
+
+    // La lecture avance de plusieurs chants : la page dessous la suit.
+    await tap(find.text('Soprano · Arrangement original'));
+    for (var i = 0; i < 11; i++) {
+      sound.finish();
+      await tester.pumpAndSettle();
+    }
+    await tap(find.byTooltip('Réduire le lecteur'));
+    expect(title(), '21');
+    expect(find.byType(SongPage), findsOneWidget);
+    await tap(find.text('Soprano · Arrangement original'));
+    sound.finish();
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Page du chant'));
+    await tester.pumpAndSettle();
+    await tap(find.text('Page du chant'));
+    expect(title(), '22');
+    expect(find.byType(PlayerPage), findsNothing);
+
+    // Et la liste se place sur lui, sans changer d'onglet.
+    await tap(find.byTooltip('Retour'));
+    expect(on(LibraryPage, 'Chant 22').hitTestable(), findsOneWidget);
+    expect(on(LibraryPage, 'En lecture').hitTestable(), findsOneWidget);
+    await capture(tester, 'liste-en-lecture');
+    await tap(find.byTooltip('Pause'));
+    expect(on(LibraryPage, 'En pause'), findsOneWidget);
+
+    // Lire la page d'un autre chant n'est pas interrompu.
+    await tap(on(LibraryPage, 'Chant 23'));
+    await tap(find.text('Soprano · Arrangement original'));
+    await tap(find.byTooltip('Réduire le lecteur'));
+    expect(title(), '23');
+    await tap(find.byTooltip('Fermer le lecteur'));
+    await tap(find.byTooltip('Retour'));
+    expect(find.text('En pause'), findsNothing);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('chant suivant, précédent, et enchaînement', (tester) async {

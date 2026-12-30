@@ -46,12 +46,25 @@ class Member {
 }
 
 class Session {
-  const Session({this.ready = false, this.member, this.introSeen = false});
+  const Session({
+    this.ready = false,
+    this.member,
+    this.introSeen = false,
+    this.expired = false,
+    this.notice,
+  });
 
   /// Faux le temps de relire la session gardée sur le téléphone.
   final bool ready;
   final Member? member;
   final bool introSeen;
+
+  /// Le compte reste ouvert sur ce téléphone, mais il faut se reconnecter pour
+  /// retrouver le serveur.
+  final bool expired;
+
+  /// Pourquoi le compte vient de se fermer ici.
+  final String? notice;
 }
 
 /// Les partitions sont réservées aux dirigeants et aux administrateurs. Django
@@ -84,7 +97,7 @@ class SessionController extends Notifier<Session> {
 
   @override
   Session build() {
-    final api = ref.watch(apiProvider)..onSessionLost = _forget;
+    final api = ref.watch(apiProvider)..onSessionLost = _lose;
     ref.onDispose(() => api.onSessionLost = null);
     unawaited(_restore());
     return const Session();
@@ -92,17 +105,21 @@ class SessionController extends Notifier<Session> {
 
   Future<void> _restore() async {
     final intro = await _store.read(_introKey) != null;
-    Member? member;
-    if (await _api.hasSession) {
-      // Le profil gardé permet d'entrer même sans réseau.
-      final saved = await _store.read(_memberKey);
-      if (saved != null) {
-        member = Member(jsonDecode(saved) as Map<String, dynamic>);
-      }
-    }
+    // Le profil gardé permet d'entrer même sans réseau. Seule la déconnexion
+    // l'efface.
+    final saved = await _store.read(_memberKey);
+    final open = await _api.hasSession;
     if (!ref.mounted) return;
-    state = Session(ready: true, member: member, introSeen: intro);
-    if (await _api.hasSession) {
+    state = Session(
+      ready: true,
+      member: saved == null || _closed
+          ? null
+          : Member(jsonDecode(saved) as Map<String, dynamic>),
+      introSeen: intro,
+      notice: _notice,
+      expired: saved != null && !_closed && !open,
+    );
+    if (open) {
       try {
         await refreshMember();
       } on ApiException {
@@ -121,20 +138,41 @@ class SessionController extends Notifier<Session> {
     state = Session(ready: true, member: Member(json), introSeen: true);
   }
 
-  void _forget() {
-    unawaited(_store.delete(_memberKey));
-    if (ref.mounted) {
-      state = Session(ready: state.ready, introSeen: state.introSeen);
+  String? _notice;
+
+  /// Fermée exprès, peut-être pendant que `_restore` relisait le profil.
+  bool _closed = false;
+
+  void _lose(String reason, {required bool closed}) {
+    if (closed) {
+      _closed = true;
+      unawaited(_store.delete(_memberKey));
     }
+    if (!ref.mounted) return;
+    final member = closed ? null : state.member;
+    _notice = closed ? reason : null;
+    state = Session(
+      notice: _notice,
+      ready: state.ready,
+      member: member,
+      introSeen: state.introSeen,
+      expired: member != null,
+    );
   }
 
   Future<void> visit() async {
     await _store.write(_introKey, '1');
-    state = Session(ready: true, member: state.member, introSeen: true);
+    state = Session(
+      ready: true,
+      member: state.member,
+      introSeen: true,
+      expired: state.expired,
+    );
   }
 
   Future<void> _open(dynamic tokens) async {
     await _api.saveTokens(tokens as Map<String, dynamic>);
+    _closed = false;
     await _store.write(_introKey, '1');
     await refreshMember();
   }
@@ -146,6 +184,7 @@ class SessionController extends Notifier<Session> {
         await _api.post('auth/login/', {
           'email': email,
           'password': password,
+          'device': thisDevice,
         }, public: true),
       );
       return null;
@@ -182,6 +221,7 @@ class SessionController extends Notifier<Session> {
     await _api.post('auth/verify-email/', {
       'challenge_id': sent.challenge,
       'code': code,
+      'device': thisDevice,
     }, public: true),
   );
 

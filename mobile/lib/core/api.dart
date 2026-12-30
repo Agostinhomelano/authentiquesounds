@@ -8,6 +8,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
 
 import 'device.dart';
+import 'secure_native.dart' if (dart.library.js_interop) 'secure_web.dart';
 
 /// Adresse du serveur. Se change au lancement avec --dart-define=API_URL=https://…
 /// Dans Chrome, elle reste vide : web_dev_config.yaml relaie /api vers Django.
@@ -15,6 +16,12 @@ const _configured = String.fromEnvironment('API_URL');
 String get apiUrl => _configured.isNotEmpty || kIsWeb
     ? _configured
     : 'http://10.0.2.2:8000'; // l'ordinateur, vu de l'émulateur Android
+
+/// Le certificat du serveur d'essai, donné à la fabrication (build_apk.py).
+const _authority = String.fromEnvironment('SERVER_CA');
+
+/// Un compte n'a qu'un téléphone à la fois, et un navigateur à côté.
+const thisDevice = kIsWeb ? 'web' : 'phone';
 
 class ApiException implements Exception {
   const ApiException(
@@ -143,8 +150,10 @@ class ApiClient {
   String? _access;
   Future<bool>? _refreshing;
 
-  /// Prévient la session que le serveur l'a refusée.
-  VoidCallback? onSessionLost;
+  /// Prévient la session que le serveur l'a refusée. `closed` : fermée exprès,
+  /// par un nouveau mot de passe, un compte bloqué ou un autre téléphone. Sinon
+  /// elle a expiré.
+  void Function(String reason, {required bool closed})? onSessionLost;
 
   Future<bool> get hasSession async => await _store.read(_refreshKey) != null;
 
@@ -281,6 +290,13 @@ class ApiClient {
         _raw(method, path, query, json, token, file);
     final response = await (public ? send(null) : _authorized(send));
     final text = utf8.decode(response.bodyBytes);
+    if (response.statusCode == 401 && !public && !await hasSession) {
+      throw const ApiException(
+        'Reconnecte-toi pour continuer.',
+        status: 401,
+        code: 'signed_out',
+      );
+    }
     if (response.statusCode >= 400) {
       throw ApiException.from(response.statusCode, text);
     }
@@ -357,6 +373,7 @@ class ApiClient {
     if (refresh == null) return false;
     final response = await _raw('POST', 'auth/refresh/', null, {
       'refresh': refresh,
+      'device': thisDevice,
     }, null);
     if (response.statusCode == 200) {
       await saveTokens(
@@ -366,7 +383,11 @@ class ApiClient {
     }
     if (response.statusCode == 401) {
       await clearTokens();
-      onSessionLost?.call();
+      final refused = ApiException.from(401, utf8.decode(response.bodyBytes));
+      onSessionLost?.call(
+        refused.message,
+        closed: refused.code == 'session_closed',
+      );
       return false;
     }
     throw ApiException.from(
@@ -378,7 +399,7 @@ class ApiClient {
 
 final secretStoreProvider = Provider((ref) => const SecretStore());
 final httpClientProvider = Provider<http.Client>((ref) {
-  final client = http.Client();
+  final client = secureClient(_authority);
   ref.onDispose(client.close);
   return client;
 });

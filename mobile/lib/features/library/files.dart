@@ -9,8 +9,12 @@ import '../../core/widgets.dart';
 
 bool isPdf(PickedFile file) => file.name.toLowerCase().endsWith('.pdf');
 
+/// Le plus lourd audio accepté, en octets.
+const mostAudio = 50 * 1024 * 1024;
+
 /// Laisse choisir un audio, ou les feuilles d'une partition. Refuse tout de
-/// suite un fichier trop lourd : l'envoyer coûterait des données pour rien.
+/// suite une feuille trop lourde : l'envoyer coûterait des données pour rien.
+/// Un audio trop lourd peut encore être coupé.
 Future<List<PickedFile>> pickContent(
   WidgetRef ref, {
   required bool audio,
@@ -21,19 +25,16 @@ Future<List<PickedFile>> pickContent(
         .read(deviceProvider)
         .pick(
           audio
-              ? const ['audio/*']
+              ? const ['audio/*', 'video/*']
               : const ['application/pdf', 'image/jpeg', 'image/png'],
           many: !audio,
         );
   } on PlatformException {
     throw const ApiException('Impossible d’ouvrir ce fichier.', status: 400);
   }
+  if (audio) return files;
   for (final file in files) {
-    final most = audio
-        ? 50
-        : isPdf(file)
-        ? 20
-        : 10;
+    final most = isPdf(file) ? 20 : 10;
     if (file.size > most * 1024 * 1024) {
       throw ApiException('Fichier trop lourd : $most Mo maximum.', status: 400);
     }

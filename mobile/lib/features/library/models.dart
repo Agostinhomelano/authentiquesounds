@@ -89,6 +89,13 @@ class WorkDetail extends Work {
   /// Autres titres du même chant.
   final List<String> aliases;
   final List<Version> versions;
+
+  /// La version dont on lit les paroles : elle-même, ou à défaut la première qui
+  /// en a. Deux enregistrements du même chant ont le plus souvent le même texte.
+  Version wordsOf(Version version, {required bool mine}) =>
+      mine || version.lyrics != null
+      ? version
+      : versions.firstWhere((v) => v.lyrics != null, orElse: () => version);
 }
 
 class Version {

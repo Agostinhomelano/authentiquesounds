@@ -83,7 +83,7 @@ Préfixe : `/api/v1/`
 | GET `works/changes/?since=N` | tous | Chants changés ou retirés après le numéro N, par 100 |
 | GET `resources/{id}/files/{page}/` | tous ; partitions : dirigeant, administrateur | Écouter ou lire en ligne |
 | GET `resources/{id}/files/{page}/download/` | membre ; partitions : dirigeant, administrateur | Télécharger |
-| GET, POST `contributions/` | dirigeant | Ses publications, en envoyer une |
+| GET, POST `contributions/` | dirigeant | Ses publications, en envoyer une. `version_label` crée une autre version complète, ou reprend celle de ce nom |
 | GET `contributions/similar/?title=` | dirigeant | Chants au titre proche |
 | PATCH `resources/{id}/` | dirigeant (les siennes), administrateur | Corriger nom, interprètes, paroles, voix (`null` = chœur complet) |
 | PUT `resources/{id}/files/` | dirigeant (les siennes), administrateur | Remplacer tous les fichiers. L'ancien média reste sur le disque |

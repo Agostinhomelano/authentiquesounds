@@ -3,6 +3,7 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../app.dart';
+import '../../core/device.dart';
 import '../../core/loading.dart';
 import '../../core/theme.dart';
 import '../../core/widgets.dart';
@@ -14,11 +15,13 @@ import '../library/models.dart';
 import '../library/repository.dart';
 import '../library/work_widgets.dart';
 import '../player/mini_player.dart';
+import '../player/now_playing.dart';
 import '../player/player.dart';
 import '../profile/more_menu.dart';
 import 'heart.dart';
 import 'list_sheets.dart';
 import 'lists.dart';
+import 'reminders.dart';
 
 /// Relit les listes et les chants : un événement peut avoir un chant tout neuf.
 Future<void> refreshLists(BuildContext context, WidgetRef ref) => tryChange(
@@ -29,18 +32,26 @@ Future<void> refreshLists(BuildContext context, WidgetRef ref) => tryChange(
   ]),
 );
 
-class ListsPage extends ConsumerStatefulWidget {
+/// L'onglet montre les événements plutôt que les playlists.
+class EventsShown extends Notifier<bool> {
+  @override
+  bool build() => false;
+
+  void show(bool events) => state = events;
+}
+
+final eventsShownProvider = NotifierProvider<EventsShown, bool>(
+  EventsShown.new,
+);
+
+class ListsPage extends ConsumerWidget {
   const ListsPage({super.key});
 
   @override
-  ConsumerState<ListsPage> createState() => _ListsPageState();
-}
-
-class _ListsPageState extends ConsumerState<ListsPage> {
-  bool _events = false;
-
-  @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    final events = ref.watch(eventsShownProvider);
+    void show(bool events) =>
+        ref.read(eventsShownProvider.notifier).show(events);
     final member = ref.watch(sessionProvider).member;
     return AppPage(
       onRefresh: member == null ? null : () => refreshLists(context, ref),
@@ -49,19 +60,11 @@ class _ListsPageState extends ConsumerState<ListsPage> {
         const TabHeader('Playlists'),
         const SizedBox(height: 18),
         ChoiceStrip([
-          ChoiceButton(
-            'Mes playlists',
-            !_events,
-            () => setState(() => _events = false),
-          ),
-          ChoiceButton(
-            'Événements',
-            _events,
-            () => setState(() => _events = true),
-          ),
+          ChoiceButton('Mes playlists', !events, () => show(false)),
+          ChoiceButton('Événements', events, () => show(true)),
         ]),
         const SizedBox(height: 18),
-        ListsView(events: _events),
+        ListsView(events: events),
       ],
     );
   }
@@ -407,6 +410,43 @@ class _ListLine extends ConsumerWidget {
   }
 }
 
+/// Un événement à venir, sur un téléphone.
+class _Bell extends ConsumerStatefulWidget {
+  const _Bell(this.event);
+
+  final String event;
+
+  @override
+  ConsumerState<_Bell> createState() => _BellState();
+}
+
+class _BellState extends ConsumerState<_Bell> {
+  @override
+  void initState() {
+    super.initState();
+    // C'est le moment où un rappel a du sens pour le membre.
+    Future.microtask(() {
+      if (mounted) ref.read(remindersProvider.notifier).ask();
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final muted = ref.watch(
+      remindersProvider.select((r) => r.muted.contains(widget.event)),
+    );
+    return RoundButton(
+      muted ? 'bellx' : 'bell',
+      muted ? 'Activer le rappel' : 'Couper le rappel',
+      () {
+        ref.read(remindersProvider.notifier).mute(widget.event, !muted);
+        showMessage(context, muted ? 'Rappel activé.' : 'Rappel coupé.');
+      },
+      color: muted ? AppColors.textSoft : AppColors.honey,
+    );
+  }
+}
+
 class ListPage extends ConsumerStatefulWidget {
   const ListPage(this.id, {super.key});
 
@@ -418,6 +458,9 @@ class ListPage extends ConsumerStatefulWidget {
 
 class _ListPageState extends ConsumerState<ListPage> {
   bool _editing = false;
+
+  /// Faux dès qu'on range la liste : elle ne bouge plus toute seule.
+  bool _arriving = true;
 
   /// Gardés pendant une relecture, pour que la page ne clignote pas.
   List<Work>? _songs;
@@ -431,6 +474,14 @@ class _ListPageState extends ConsumerState<ListPage> {
       context,
       () => ref.read(listsProvider.notifier).reorder(list, [...ids, ...hidden]),
     );
+  }
+
+  bool _reminds(SongList list) {
+    final date = list.date;
+    return list.isActivity &&
+        date != null &&
+        DateUtils.dateOnly(DateTime.now()).compareTo(date) <= 0 &&
+        ref.watch(deviceProvider).canStore;
   }
 
   @override
@@ -462,6 +513,7 @@ class _ListPageState extends ConsumerState<ListPage> {
                 onBack: () => goBack(context, '/lists'),
               ),
             ),
+            if (list != null && _reminds(list)) _Bell(list.id),
             if (list != null && list.mine && !favorites)
               RoundButton(
                 'dots',
@@ -521,7 +573,10 @@ class _ListPageState extends ConsumerState<ListPage> {
           if (list.mine && !list.isFavorites && songs.isNotEmpty)
             LinkButton(
               _editing ? 'Terminé' : 'Ranger',
-              () => setState(() => _editing = !_editing),
+              () => setState(() {
+                _editing = !_editing;
+                _arriving = false;
+              }),
             ),
         ],
       ),
@@ -545,7 +600,7 @@ class _ListPageState extends ConsumerState<ListPage> {
           buildDefaultDragHandles: false,
           itemCount: songs.length,
           onReorderItem: (from, to) => _move(list, songs, from, to),
-          itemBuilder: (_, index) => _EditLine(
+          itemBuilder: (_, index) => EditLine(
             songs[index],
             index,
             () => tryChange(
@@ -562,6 +617,7 @@ class _ListPageState extends ConsumerState<ListPage> {
           WorkRow(
             song,
             among: songs,
+            arriving: _arriving,
             trailing: list.isFavorites ? HeartButton(song.id) : null,
             key: ValueKey(song.id),
           ),
@@ -569,12 +625,14 @@ class _ListPageState extends ConsumerState<ListPage> {
   }
 }
 
-class _EditLine extends StatelessWidget {
-  const _EditLine(this.song, this.index, this.onRemove, {super.key});
+/// Un chant qu'on fait glisser ou qu'on retire.
+class EditLine extends StatelessWidget {
+  const EditLine(this.song, this.index, this.onRemove, {super.key, this.onTap});
 
   final Work song;
   final int index;
   final VoidCallback onRemove;
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) => Material(
@@ -595,14 +653,24 @@ class _EditLine extends StatelessWidget {
               ),
             ),
           ),
-          SongCover(song, size: 44, radius: 10),
+          PlayingCover(
+            song.id,
+            radius: 10,
+            child: SongCover(song, size: 44, radius: 10),
+          ),
           const SizedBox(width: 12),
           Expanded(
-            child: Text(
-              song.title,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: body(15, 600),
+            child: InkWell(
+              onTap: onTap,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 10),
+                child: Text(
+                  song.title,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: body(15, 600),
+                ),
+              ),
             ),
           ),
           RoundButton(

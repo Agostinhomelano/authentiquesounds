@@ -10,6 +10,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/api.dart';
 import '../../core/device.dart';
 import '../../core/loading.dart';
+import '../../core/memory.dart';
 import '../../core/theme.dart';
 import '../../core/widgets.dart';
 import '../auth/login_page.dart';
@@ -89,12 +90,18 @@ final coverStoreProvider = Provider(
   (ref) => CoverStore(ref.watch(apiProvider), ref.watch(deviceProvider)),
 );
 
+final _coversMemoryProvider = Provider((_) => RecentMemory(16 * 1024 * 1024));
+
 final _coverProvider = FutureProvider.autoDispose.family<Uint8List, String>((
   ref,
   url,
 ) async {
+  final memory = ref.watch(_coversMemoryProvider);
   try {
-    return await ref.watch(coverStoreProvider).read(url);
+    final bytes = await ref.watch(coverStoreProvider).read(url);
+    // Déjà vue : elle reste prête quand la liste remonte.
+    if (ref.mounted) memory.keep(bytes.length, ref.keepAlive().close);
+    return bytes;
   } on Object {
     // Le serveur répond de nouveau : on réessaie.
     if (ref.mounted) {

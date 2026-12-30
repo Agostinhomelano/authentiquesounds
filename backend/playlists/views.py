@@ -33,6 +33,13 @@ class SongListViewSet(viewsets.ModelViewSet):
         return SongList.objects.filter(seen).select_related("owner").prefetch_related("items")
 
     def perform_create(self, serializer):
+        if key := serializer.validated_data.get("id"):
+            known = SongList.objects.filter(pk=key).first()
+            if known and known.owner_id == self.request.user.pk:
+                serializer.instance = known  # la première réponse s'était perdue
+                return
+            if known:
+                raise ValidationError({"id": "Ce numéro est déjà pris."})
         if self.request.user.song_lists.exclude(kind=ListKind.FAVORITE).count() >= MAX_LISTS:
             raise ValidationError(f"Tu as déjà {MAX_LISTS} listes.")
         serializer.save(owner=self.request.user)

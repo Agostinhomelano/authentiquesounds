@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../app.dart';
 import '../../core/api.dart';
+import '../../core/keys.dart';
 import '../../core/storage/database.dart';
 import '../../core/widgets.dart';
 import '../auth/session.dart';
@@ -91,7 +92,10 @@ class MyLyricsController extends AsyncNotifier<MyLyrics> {
 
   @override
   Future<MyLyrics> build() async {
-    final member = ref.watch(sessionProvider.select((s) => s.member?.id));
+    // Une reconnexion envoie ce qui attendait.
+    final (member, _) = ref.watch(
+      sessionProvider.select((s) => (s.member?.id, s.expired)),
+    );
     if (member == null) return const MyLyrics();
     // Le serveur répond : c'est le moment d'envoyer et de relire.
     ref.listen(catalogueCheckedProvider, (_, _) => sync());
@@ -178,18 +182,43 @@ class MyLyricsController extends AsyncNotifier<MyLyrics> {
     }
   }
 
-  /// Corrige pour tout le monde. Demande le réseau, et le droit côté serveur.
+  /// Le même texte renvoyé garde son numéro : il n'est publié qu'une fois.
+  (String, String) _sending = ('', '');
+
+  /// Corrige pour tout le monde, ou publie les paroles d'un chant qui n'en a
+  /// pas. Demande le réseau, et le droit côté serveur.
   Future<void> saveForAll(
+    Work work,
     String version,
-    Resource lyrics,
+    Resource? lyrics,
     String text,
     String translation,
   ) async {
-    await _api.patch('resources/${lyrics.id}/', {
-      'text': text,
-      'translation': translation,
-      if (translation.isEmpty) 'translation_language': '',
-    });
+    if (lyrics != null) {
+      await _api.patch('resources/${lyrics.id}/', {
+        'text': text,
+        'translation': translation,
+        if (translation.isEmpty) 'translation_language': '',
+      });
+    } else {
+      final content = jsonEncode([version, text, translation]);
+      if (_sending.$1 != content) _sending = (content, newKey());
+      await _api.uploadFiles(
+        'contributions/',
+        const [],
+        method: 'POST',
+        headers: {'Idempotency-Key': _sending.$2},
+        fields: {
+          'kind': 'LYRICS',
+          'work': work.id,
+          'version': version,
+          'text': text,
+          'translation': translation,
+          // Le chant est déjà choisi : rien à demander sur les ressemblances.
+          'similar_choice': 'DISTINCT',
+        },
+      );
+    }
     // Sa copie cacherait le nouveau texte.
     if ((await future).of(version) != null) await remove(version);
     try {
@@ -200,15 +229,16 @@ class MyLyricsController extends AsyncNotifier<MyLyrics> {
   }
 }
 
-/// Écrire les paroles d'un chant qui n'en a pas. Elles restent personnelles :
-/// l'administrateur peut ensuite les donner à tous.
+/// Écrire les paroles d'un chant qui n'en a pas. Celles d'un dirigeant ou de
+/// l'administrateur vont à tous ; celles d'un choriste restent personnelles.
 void addLyrics(
   BuildContext context,
   WidgetRef ref,
   Work work,
   Version version,
 ) {
-  if (ref.read(sessionProvider).member == null) {
+  final member = ref.read(sessionProvider).member;
+  if (member == null) {
     showMessage(context, 'Connecte-toi pour ajouter des paroles.');
     openPage(context, '/login');
     return;
@@ -221,8 +251,15 @@ void addLyrics(
     text: '',
     translation: '',
     actions: [
+      if (member.canPublish)
+        (
+          label: 'Enregistrer pour tous',
+          done: 'Paroles ajoutées pour tous.',
+          save: (text, translation) =>
+              mine.saveForAll(work, version.id, null, text, translation),
+        ),
       (
-        label: 'Enregistrer',
+        label: member.canPublish ? 'Enregistrer pour moi' : 'Enregistrer',
         done: 'Paroles enregistrées.',
         save: (text, translation) => mine.save(version.id, text, translation),
       ),

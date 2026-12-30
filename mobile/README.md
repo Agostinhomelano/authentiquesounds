@@ -56,10 +56,15 @@ Les écrans lisent toujours les chants dans la base du téléphone, jamais direc
 ## Publier une nouvelle version
 
 1. Augmenter les deux numéros de `version` dans `pubspec.yaml` (par exemple `0.3.0+3`).
-2. Dans `mobile` : `python tool/build_apk.py http://10.176.12.116:8090` (l'adresse du serveur).
+2. Dans `mobile` : `python tool/build_apk.py https://10.176.12.116:8090` (l'adresse du serveur, `--public` s'il a un certificat public).
 3. Dans `backend` : `python manage.py publish_app ../mobile/build/app/outputs/apk/release --notes "Ce qui change"`.
 
 Les téléphones l'annoncent à l'ouverture de l'application, sur l'accueil et dans les paramètres. `features/update/update.dart` télécharge le fichier avec l'accord de l'usager, contrôle son empreinte, puis ouvre l'installateur d'Android. Android refuse une version signée avec une autre clé que celle déjà installée.
+
+## Relier les téléphones au PC, chiffré
+
+1. Une fois par adresse, dans `backend` : `python manage.py make_certificate 10.176.12.116`. Les clés restent dans `.secrets`, hors de Git. Garder `authority.key` : sans elle, il faudrait réinstaller une version sur chaque téléphone.
+2. Dans `mobile` : `python tool/share.py 10.176.12.116`. Un nouveau téléphone ouvre `http://10.176.12.116:8090` pour installer l’application. Ajouter `--old` tant que des téléphones ont une version d'avant 0.7.0, qui parle encore en clair.
 
 ## Dépendances
 

@@ -5,6 +5,7 @@ import 'package:authentic_sounds/core/storage/database.dart';
 import 'package:authentic_sounds/core/widgets.dart';
 import 'package:authentic_sounds/features/lists/list_sheets.dart';
 import 'package:authentic_sounds/features/lists/lists.dart';
+import 'package:authentic_sounds/features/lists/lists_pages.dart';
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -171,6 +172,14 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  /// Le réseau revient, puis on rouvre l'application.
+  Future<void> comeBack(WidgetTester tester) async {
+    tester.binding
+      ..handleAppLifecycleStateChanged(AppLifecycleState.inactive)
+      ..handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pumpAndSettle();
+  }
+
   testWidgets('playlist : créer, remplir, ranger, retirer, supprimer', (
     tester,
   ) async {
@@ -206,11 +215,11 @@ void main() {
     await tap(tester, find.text('Chantez au Seigneur'));
     server.offline = true;
     await tap(tester, find.text('Valider (1)'));
-    expect(find.textContaining('Pas de connexion'), findsOneWidget);
-    server.offline = false;
-    await tap(tester, find.text('Valider (1)'));
-    expect(server.lists.single['works'], ['w3', 'w1', 'w2']);
     expect(find.text('3 chants'), findsOneWidget);
+    expect(server.lists.single['works'], ['w3', 'w1']);
+    server.offline = false;
+    await comeBack(tester);
+    expect(server.lists.single['works'], ['w3', 'w1', 'w2']);
     await tap(tester, find.text('Ranger'));
     await capture(tester, 'liste-ranger');
     final grip = find.byType(ReorderableDragStartListener).first;
@@ -291,11 +300,14 @@ void main() {
     await tap(tester, find.text('Concert'));
     expect(tester.widget<SongMark>(find.byType(SongMark)).present, isFalse);
     expect(made['works'], ['w1']); // pas encore validé
-    server.offline = true;
+    // Un refus se dit, et la liste revient comme avant.
+    final path = 'DELETE lists/${made['id']}/works/w1/';
+    final accept = server.routes[path]!;
+    server.routes[path] = (_) => (400, ['Refusé.']);
     await tap(tester, find.text('Valider'));
-    expect(find.textContaining('Pas de connexion'), findsOneWidget);
+    expect(find.text('Refusé.'), findsOneWidget);
     expect(made['works'], ['w1']);
-    server.offline = false;
+    server.routes[path] = accept;
     await tap(tester, find.text('Valider'));
     expect(made['works'], isEmpty);
     expect(find.text('Listes mises à jour.'), findsOneWidget);
@@ -356,9 +368,35 @@ void main() {
     expect(find.text('Événement · partagé avec tous'), findsOneWidget);
   });
 
-  testWidgets('favoris : le cœur, la page, et un refus sans réseau', (
+  testWidgets('une longue playlist s’ouvre sur le chant en cours', (
     tester,
   ) async {
+    server = Backend([
+      for (var i = 10; i < 30; i++) song(id: 'w$i', title: 'Chant $i'),
+    ])..hearts();
+    for (var i = 29; i >= 10; i--) {
+      server._love('w$i', true);
+    }
+    await start(tester);
+    await tap(tester, find.text('Favoris'));
+    expect(find.text('Chant 10').last.hitTestable(), findsOneWidget);
+    await tap(tester, find.text('Chant 28'));
+    await tap(tester, find.byTooltip('Écouter Alto'));
+    await tap(tester, find.byTooltip('Réduire le lecteur'));
+    await tap(tester, find.byTooltip('Retour'));
+    await tap(tester, find.byTooltip('Retour'));
+    await tap(tester, find.text('Favoris'));
+    final page = find.byType(ListPage);
+    Finder shown(String text) =>
+        find.descendant(of: page, matching: find.text(text)).hitTestable();
+    // Sa ligne, et le petit lecteur.
+    expect(shown('Chant 28'), findsNWidgets(2));
+    expect(shown('En lecture'), findsOneWidget);
+    expect(shown('Chant 10'), findsNothing);
+    await capture(tester, 'playlist-en-lecture');
+  });
+
+  testWidgets('favoris : le cœur, la page, et sans réseau', (tester) async {
     server.hearts();
     await start(tester);
     await tap(tester, find.text('Source de vie'));
@@ -371,9 +409,13 @@ void main() {
     expect(server.lists.single['works'], ['w1', 'w3']);
     server.offline = true;
     await tap(tester, find.byTooltip('Retirer des favoris'));
-    // Rien n'est perdu : le cœur redevient plein.
-    expect(find.byTooltip('Retirer des favoris'), findsOneWidget);
+    // Le cœur change tout de suite, et le serveur l'apprend au retour du réseau.
+    expect(find.byTooltip('Ajouter aux favoris'), findsOneWidget);
+    expect(server.lists.single['works'], ['w1', 'w3']);
     server.offline = false;
+    await comeBack(tester);
+    expect(server.lists.single['works'], ['w3']);
+    await tap(tester, find.byTooltip('Ajouter aux favoris'));
     await tap(tester, find.text('Ajouter à une liste'));
     expect(find.text('Aucune liste pour le moment.'), findsOneWidget);
     await tester.tapAt(const Offset(10, 10));
@@ -389,6 +431,38 @@ void main() {
     expect(find.textContaining('Touche le cœur'), findsOneWidget);
     expect(server.lists.single['works'], isEmpty);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('tout sans réseau, l’application fermée, puis tout part', (
+    tester,
+  ) async {
+    server.hearts();
+    final folder = Directory.systemTemp.createTempSync('lists');
+    addTearDown(() => folder.deleteSync(recursive: true));
+    final file = File('${folder.path}/s.sqlite');
+    await start(tester, memory: NativeDatabase(file));
+    server.offline = true;
+    await tap(tester, find.text('Grâce infinie'));
+    await tap(tester, find.byTooltip('Ajouter aux favoris'));
+    await tap(tester, find.text('Ajouter à une liste'));
+    await tap(tester, find.text('Nouvelle liste'));
+    await tap(tester, find.text('Un événement'));
+    await write(tester, 'Nom', 'Culte');
+    await tap(tester, find.text('Créer'));
+    await tester.pumpWidget(const SizedBox());
+    // Rouverte toujours sans réseau : tout est là.
+    await start(tester, memory: NativeDatabase(file));
+    expect(find.text('Culte'), findsOneWidget);
+    expect(server.lists, isEmpty);
+    server.offline = false;
+    await comeBack(tester);
+    final [culte, favorites] = server.lists;
+    expect(culte['title'], 'Culte');
+    expect(culte['works'], ['w1']);
+    expect(favorites['works'], ['w1']);
+    await comeBack(tester);
+    expect(server.lists, hasLength(2));
+    expect(find.text('Culte'), findsOneWidget);
   });
 
   testWidgets('sans compte : on propose la connexion', (tester) async {
@@ -474,6 +548,44 @@ void main() {
     await tap(tester, find.text('Supprimer ma version'));
     expect(find.text('Ajouter des paroles'), findsOneWidget);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('chant sans paroles : un dirigeant les ajoute pour tous', (
+    tester,
+  ) async {
+    final audio = resource('r1', 'AUDIO', voice: 'A');
+    server
+      ..me = member({'role': 'DIRIGEANT'})
+      ..works[0] = song(resources: [audio]);
+    final keys = <String>[];
+    var cut = true;
+    server.routes['POST contributions/'] = (request) {
+      keys.add(request.headers['Idempotency-Key']!);
+      final body = utf8.decode(request.bodyBytes);
+      expect(body, allOf(contains('LYRICS'), contains('Pour nous tous')));
+      if (cut) return (503, <String, Object>{});
+      server.works[0] = song(
+        resources: [
+          audio,
+          resource('r2', 'LYRICS', text: 'Pour nous tous'),
+        ],
+      );
+      return (201, <String, Object>{});
+    };
+    await start(tester);
+    await tap(tester, find.text('Grâce infinie'));
+    await tap(tester, find.text('Ajouter des paroles'));
+    await write(tester, 'Paroles', 'Pour nous tous');
+    await capture(tester, 'paroles-pour-tous');
+    await tap(tester, find.text('Enregistrer pour tous'));
+    expect(find.text('Enregistrer pour tous'), findsOneWidget);
+    cut = false;
+    await tap(tester, find.text('Enregistrer pour tous'));
+    expect(keys, hasLength(2));
+    expect(keys.toSet(), hasLength(1));
+    expect(server.copies, isEmpty);
+    await tap(tester, find.text('Lire les paroles'));
+    expect(find.text('Pour nous tous'), findsOneWidget);
   });
 
   testWidgets('paroles : la personne qui a posté corrige pour tous', (

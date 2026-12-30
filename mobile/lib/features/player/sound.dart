@@ -35,6 +35,9 @@ class Sound {
   Future<void> dispose() => _player.dispose();
 }
 
+/// Un lecteur à part, pour un fichier qu'on prépare. Qui le prend le ferme.
+final newSoundProvider = Provider<Sound Function()>((_) => Sound.new);
+
 final soundProvider = Provider((ref) {
   final sound = Sound();
   ref.onDispose(sound.dispose);
