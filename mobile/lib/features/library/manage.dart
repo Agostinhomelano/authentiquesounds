@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -44,7 +46,18 @@ final rightsProvider = FutureProvider.autoDispose.family<Rights, String>((
 
 /// Toutes les voix possibles, divisions comprises.
 final voicesProvider = FutureProvider.autoDispose((ref) async {
-  final rows = await ref.watch(apiProvider).get('voices/') as List;
+  final (api, db) = (ref.watch(apiProvider), ref.watch(databaseProvider));
+  List rows;
+  try {
+    rows = await api.get('voices/') as List;
+    await db.keepSheet('voices', jsonEncode(rows));
+  } on ApiException catch (refused) {
+    if (!refused.isOffline) rethrow;
+    // Sans réseau : celles de la dernière fois, sinon les voix de base.
+    final kept = await db.readSheet('voices');
+    if (kept == null) return Voice.main;
+    rows = jsonDecode(kept) as List;
+  }
   return [
     Voice.main.first,
     for (final row in rows.cast<Map<String, dynamic>>())

@@ -55,7 +55,8 @@ class ResourceSerializer(serializers.ModelSerializer):
             "id", "version", "kind", "scope", "voice", "voice_label", "voice_family",
             "voice_position", "label", "performers", "text", "language",
             "translation", "translation_language",
-            "sync_group_id", "status", "published_at", "files", "contributor", "row_version",
+            "cues", "sync_group_id", "status", "published_at", "files", "contributor",
+            "row_version",
         ]  # fmt: skip
 
     @extend_schema_field(

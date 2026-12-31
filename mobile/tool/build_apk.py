@@ -2,6 +2,9 @@
 
     python tool/build_apk.py https://10.176.12.116:8090
 
+Si le serveur change de réseau, donne ses adresses séparées par une virgule. Garde la
+première d'une version à l'autre : le téléphone range ses chants sous ce nom.
+
 Avec le certificat du serveur d'essai (manage.py make_certificate), l'application
 n'accepte que ce serveur. Pour un serveur en ligne, ajoute --public.
 
@@ -59,7 +62,7 @@ def authority():
 
 
 def main(server, public=False):
-    if not server.startswith("https://"):
+    if not all(address.startswith("https://") for address in server.split(",")):
         sys.exit("L'adresse doit commencer par https:// : tout passe chiffré.")
     is_library = lambda name: name.startswith("lib/")  # noqa: E731
     piece("arm64_v8a_release", ENGINE / "android-arm64-release/flutter.jar", is_library)

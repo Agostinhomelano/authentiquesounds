@@ -12,6 +12,9 @@ import '../../core/api.dart';
 import '../../core/device.dart';
 import '../../core/fetch.dart';
 import '../../core/storage/database.dart';
+import '../../core/storage/shelf.dart';
+import '../../core/storage/shelf_native.dart'
+    if (dart.library.js_interop) '../../core/storage/shelf_web.dart';
 import '../auth/session.dart';
 import '../library/models.dart';
 import '../library/repository.dart';
@@ -129,7 +132,7 @@ class DownloadsController extends Notifier<DownloadQueue> {
   ];
 
   late Future<void> _loaded;
-  Directory? _folder;
+  Shelf? _shelf;
   Network? _network;
   Timer? _retry;
   int _failures = 0;
@@ -168,11 +171,6 @@ class DownloadsController extends Notifier<DownloadQueue> {
 
   /// Met des ressources dans la file, ou relance celles qui y sont déjà.
   Future<void> add(String work, Iterable<Resource> resources) async {
-    if (!ref.read(deviceProvider).canStore) {
-      throw const DownloadRefused(
-        'Télécharge les chants depuis l’application Android.',
-      );
-    }
     if (ref.read(sessionProvider).member == null) {
       throw const DownloadRefused('Connecte-toi pour télécharger.');
     }
@@ -276,7 +274,12 @@ class DownloadsController extends Notifier<DownloadQueue> {
 
   /// Fichiers prêts d'une ressource, dans l'ordre des pages. Rien sans compte :
   /// ils restent sur le téléphone et reviennent à la prochaine connexion.
-  List<File>? files(String resource) {
+  List<File>? files(String resource) => switch ((_shelf, _ready(resource))) {
+    (final FolderShelf folder, final names?) => [...names.map(folder.file)],
+    _ => null,
+  };
+
+  List<String>? _ready(String resource) {
     final items = state.of(resource).toList()
       ..sort((a, b) => a.row.page.compareTo(b.row.page));
     if (items.isEmpty ||
@@ -284,8 +287,8 @@ class DownloadsController extends Notifier<DownloadQueue> {
         ref.read(sessionProvider).member == null) {
       return null;
     }
-    final files = [for (final item in items) _file(item)];
-    return files.every((file) => file.existsSync()) ? files : null;
+    final names = [for (final item in items) item._name];
+    return names.every((name) => _shelf!.sizeOf(name) != null) ? names : null;
   }
 
   /// Fichiers gardés sur ce téléphone, ou rien : il faut alors Internet.
@@ -298,13 +301,21 @@ class DownloadsController extends Notifier<DownloadQueue> {
     }
   }
 
+  /// L'audio gardé, tel que le lecteur l'ouvre.
+  Future<Uri?> address(String resource) async {
+    try {
+      await _loaded;
+      final names = ref.mounted ? _ready(resource) : null;
+      return names == null ? null : await _shelf!.address(names.first);
+    } on Exception {
+      return null;
+    }
+  }
+
   // ——— Mémoire ———
 
-  File _file(Download item) => File('${_folder!.path}/${item._name}');
-  File _part(Download item) => File('${_file(item).path}.part');
-
   Future<void> _load() async {
-    if (!ref.mounted || !ref.read(deviceProvider).canStore) return;
+    if (!ref.mounted || !ref.read(deviceProvider).canKeep) return;
     final settings = {
       for (final row in await _db.select(_db.settings).get())
         row.name: row.value,
@@ -313,7 +324,9 @@ class DownloadsController extends Notifier<DownloadQueue> {
       _db.downloads,
     )..orderBy([(row) => OrderingTerm.asc(row.rowId)])).get();
     if (!ref.mounted) return;
-    _folder = await ref.read(deviceProvider).folder();
+    final shelf = await openShelf(ref.read(deviceProvider));
+    if (!ref.mounted) return;
+    _shelf = shelf;
     final items = <Download>[];
     for (final row in rows) {
       var item = Download(
@@ -323,23 +336,24 @@ class DownloadsController extends Notifier<DownloadQueue> {
       );
       // Le téléphone fait foi : un fichier peut manquer, ou être arrivé juste
       // avant la fermeture de l'application.
-      final file = _file(item);
-      final whole = file.existsSync() && file.lengthSync() == row.size;
-      final part = _part(item);
+      final whole = shelf.sizeOf(item._name) == row.size;
       item = whole
           ? item._with(DownloadStatus.done, received: row.size)
           : item._with(
               item.isDone ? DownloadStatus.waiting : item.status,
-              received: part.existsSync() ? part.lengthSync() : 0,
+              received: shelf.part(item._name).length,
               problem: item.problem,
             );
       items.add(item);
     }
     // Restes d'un retrait interrompu.
     final names = {for (final item in items) item._name};
-    for (final entry in _folder!.listSync().whereType<File>()) {
-      final name = entry.uri.pathSegments.last.replaceFirst('.part', '');
-      if (!names.contains(name)) _delete(entry);
+    for (final name in {...shelf.names}) {
+      if (!names.contains(name)) {
+        shelf
+          ..drop(name)
+          ..dropPart(name);
+      }
     }
     if (!ref.mounted) return;
     state = state._with(
@@ -393,9 +407,9 @@ class DownloadsController extends Notifier<DownloadQueue> {
       ],
     );
     for (final item in gone) {
-      _delete(_file(item));
+      _shelf?.drop(item._name);
       // Le travail en cours efface lui-même son fichier, une fois refermé.
-      _job?.name == item._name ? _job!.stop() : _delete(_part(item));
+      _job?.name == item._name ? _job!.stop() : _shelf?.dropPart(item._name);
     }
     // En une fois : un rajout immédiat passera forcément après.
     await _db.batch((batch) {
@@ -409,14 +423,6 @@ class DownloadsController extends Notifier<DownloadQueue> {
       }
     });
     _go();
-  }
-
-  static void _delete(File file) {
-    try {
-      if (file.existsSync()) file.deleteSync();
-    } on FileSystemException {
-      // Encore ouvert : effacé à la prochaine ouverture de l'application.
-    }
   }
 
   /// Un chant retiré par un administrateur quitte aussi ce téléphone, comme les
@@ -496,7 +502,7 @@ class DownloadsController extends Notifier<DownloadQueue> {
       state = state._with(blocked: () => blocked);
     }
     if (blocked != null) _job?.stop();
-    if (_working || _folder == null) return;
+    if (_working || _shelf == null) return;
     _working = true;
     try {
       while (ref.mounted) {
@@ -533,7 +539,7 @@ class DownloadsController extends Notifier<DownloadQueue> {
         job,
         DownloadStatus.failed,
         problem: free < _spare
-            ? 'Espace insuffisant sur le téléphone'
+            ? 'Espace insuffisant $onThisDevice'
             : 'Le téléchargement a échoué. Réessaie.',
       );
     } on Exception catch (error) {
@@ -549,8 +555,9 @@ class DownloadsController extends Notifier<DownloadQueue> {
       if (ref.mounted) {
         final now = _find(job.name);
         if (now == null) {
-          _delete(_part(item));
-          _delete(_file(item));
+          _shelf
+            ?..dropPart(item._name)
+            ..drop(item._name);
         } else if (now.status == DownloadStatus.running) {
           await _set(now._with(DownloadStatus.waiting));
         }
@@ -573,9 +580,7 @@ class DownloadsController extends Notifier<DownloadQueue> {
         problem: problem,
         received: status == DownloadStatus.done
             ? now.size
-            : _part(now).existsSync()
-            ? _part(now).lengthSync()
-            : 0,
+            : _shelf!.part(now._name).length,
       ),
     );
   }
@@ -583,21 +588,18 @@ class DownloadsController extends Notifier<DownloadQueue> {
   /// Rend le problème à montrer, ou rien si le fichier est prêt ou à reprendre.
   Future<String?> _receive(Download item, _Job job) async {
     final DownloadRow(:size, :sha256, :url) = item.row;
-    final part = _part(item);
+    final shelf = _shelf!;
     final device = ref.read(deviceProvider);
     // Déjà ouverte à l'écran : inutile de la demander une seconde fois.
-    final viewed = viewedFile(sha256);
-    if (!part.existsSync() &&
-        viewed.existsSync() &&
-        viewed.lengthSync() == size) {
-      await viewed.copy(part.path);
+    if (shelf is FolderShelf) {
+      await shelf.borrow(item._name, viewedFile(sha256), size);
     }
     final (:done, :problem) = await fetchFile(
       ref.read(apiProvider),
       url: url,
       size: size,
       sha256: sha256,
-      part: part,
+      part: shelf.part(item._name),
       room: () async => await device.freeSpace() - _spare,
       job: job,
       onData: () => _failures = 0,
@@ -605,7 +607,7 @@ class DownloadsController extends Notifier<DownloadQueue> {
     );
     if (!done || !ref.mounted) return problem;
     if (_find(job.name) == null) return null;
-    await part.rename(_file(item).path);
+    await shelf.settle(item._name);
     final now = _find(job.name);
     // Mis en pause pendant le contrôle : il est complet, autant le garder.
     if (now != null) {
@@ -642,8 +644,7 @@ final downloadsProvider = NotifierProvider<DownloadsController, DownloadQueue>(
 /// Où le lecteur trouve un audio gardé. À part, pour l'essayer seul.
 final keptAudioProvider = Provider<Future<Uri?> Function(String resource)>(
   (ref) =>
-      (resource) async =>
-          (await ref.read(keptFilesProvider)(resource))?.first.uri,
+      (resource) => ref.read(downloadsProvider.notifier).address(resource),
 );
 
 /// Tous les fichiers gardés d'une ressource, dans l'ordre des pages.

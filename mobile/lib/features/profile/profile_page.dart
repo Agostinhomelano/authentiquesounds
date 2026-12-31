@@ -5,6 +5,7 @@ import '../../app.dart';
 import '../../core/api.dart';
 import '../../core/theme.dart';
 import '../../core/widgets.dart';
+import '../auth/member_fields.dart';
 import '../auth/session.dart';
 import '../people/leader_requests.dart';
 import '../people/portrait.dart';
@@ -87,6 +88,8 @@ class ProfilePage extends ConsumerWidget {
               _line('mail', 'E-mail', member.email),
               if (member.phone.isNotEmpty)
                 _line('phone', 'Téléphone', member.phone),
+              if (voiceNames[member.voice] case final voice?)
+                _line('audio', 'Voix', voice),
               if (member.ministry != null)
                 _line('user', 'Ministère', member.ministry!),
               if (community != null) ...[

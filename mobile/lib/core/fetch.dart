@@ -1,10 +1,9 @@
 import 'dart:async';
 import 'dart:io';
-import 'dart:isolate';
-
-import 'package:crypto/crypto.dart' as crypto;
 
 import 'api.dart';
+import 'device.dart';
+import 'storage/shelf.dart';
 
 /// Un fichier en train d'arriver, qu'on peut arrêter net.
 class FetchJob {
@@ -21,6 +20,10 @@ class FetchJob {
 /// Un serveur muet aussi longtemps est considéré comme coupé.
 const _silence = Duration(seconds: 30);
 
+/// L'empreinte annoncée avec le fichier, par Django ou par le lieu où il est rangé.
+String _announced(Map<String, String> headers) =>
+    headers['x-amz-meta-sha256'] ?? headers['etag'] ?? '';
+
 /// Copie d'une partition ouverte sans être téléchargée, dans le dossier que le
 /// téléphone vide tout seul quand il manque de place.
 File viewedFile(String sha256) =>
@@ -35,7 +38,7 @@ Future<({bool done, String? problem})> fetchFile(
   required String url,
   required int size,
   required String sha256,
-  required File part,
+  required Arriving part,
   required Future<int> Function() room,
   required FetchJob job,
   required void Function(int received) onProgress,
@@ -45,19 +48,21 @@ Future<({bool done, String? problem})> fetchFile(
       (done: false, problem: problem);
   const stopped = (done: false, problem: null);
 
-  var from = part.existsSync() ? part.lengthSync() : 0;
+  var from = part.length;
   if (from > size) {
-    part.deleteSync();
+    part.clear();
     from = 0;
   }
   if (from < size) {
     if (size - from > await room()) {
-      return failed('Espace insuffisant sur le téléphone');
+      return failed('Espace insuffisant $onThisDevice');
     }
     if (job.stopped) return stopped;
     final response = await api.open(url, {
       'Accept-Encoding': 'identity',
-      if (from > 0) ...{'Range': 'bytes=$from-', 'If-Range': '"$sha256"'},
+      // Pas de If-Range : l'empreinte annoncée est contrôlée juste après, et le
+      // rangement en ligne en a une autre, il renverrait tout depuis le début.
+      if (from > 0) 'Range': 'bytes=$from-',
     });
     final chunks = StreamIterator(response.stream.timeout(_silence));
     var reading = false;
@@ -70,7 +75,7 @@ Future<({bool done, String? problem})> fetchFile(
       // Un Wi-Fi public peut répondre sa propre page : ce n'est pas notre
       // fichier, on réessaiera.
       if (!whole && response.statusCode != 206 ||
-          !(response.headers['etag'] ?? '').contains(sha256) ||
+          !_announced(response.headers).contains(sha256) ||
           !whole &&
               !(response.headers['content-range'] ?? '').startsWith(
                 'bytes $from-',
@@ -78,9 +83,7 @@ Future<({bool done, String? problem})> fetchFile(
         throw ApiException.offline;
       }
       if (whole) from = 0;
-      final output = await part.open(
-        mode: whole ? FileMode.writeOnly : FileMode.writeOnlyAppend,
-      );
+      await part.open(fresh: whole);
       // À intervalle fixe : l'écran reste juste même si le réseau se tait.
       final shown = Timer.periodic(
         const Duration(milliseconds: 250),
@@ -91,14 +94,14 @@ Future<({bool done, String? problem})> fetchFile(
         job._onStop = chunks.cancel;
         while (await chunks.moveNext()) {
           if (job.stopped) break;
-          await output.writeFrom(chunks.current);
+          await part.write(chunks.current);
           from += chunks.current.length;
           onData?.call();
           if (from > size) break;
         }
       } finally {
         shown.cancel();
-        await output.close();
+        await part.close();
         onProgress(from);
       }
     } finally {
@@ -108,9 +111,9 @@ Future<({bool done, String? problem})> fetchFile(
     if (job.stopped) return stopped;
     if (from < size) throw ApiException.offline; // coupé avant la fin
   }
-  if (await _fingerprint(part.path) != sha256) {
+  if (await part.fingerprint() != sha256) {
     try {
-      part.deleteSync();
+      part.clear();
     } on FileSystemException {
       // Le prochain essai le remplacera.
     }
@@ -118,8 +121,3 @@ Future<({bool done, String? problem})> fetchFile(
   }
   return (done: true, problem: null);
 }
-
-/// SHA-256 calculé à part, pour ne pas figer l'écran.
-Future<String> _fingerprint(String path) => Isolate.run(
-  () async => '${await crypto.sha256.bind(File(path).openRead()).first}',
-);

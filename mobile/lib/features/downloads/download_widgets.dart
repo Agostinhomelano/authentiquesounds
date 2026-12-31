@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -306,7 +307,7 @@ class _VoiceDownload extends ConsumerWidget {
                   TransferLine(transfer)
                 else
                   Text(
-                    '${done ? 'Sur le téléphone · ' : ''}'
+                    '${done ? '${kIsWeb ? 'Sur cet appareil' : 'Sur le téléphone'} · ' : ''}'
                     '${formatSize(audio.size)}',
                     style: body(
                       13,
@@ -327,7 +328,10 @@ class _VoiceDownload extends ConsumerWidget {
             )
           else if (done)
             RoundButton('trash', 'Effacer $name', () async {
-              if (await confirmErase(context, 'Effacer $name du téléphone ?')) {
+              if (await confirmErase(
+                context,
+                'Effacer $name $ofThisDevice ?',
+              )) {
                 remove();
               }
             }, color: AppColors.textSoft)
@@ -488,6 +492,59 @@ class SongDownloadButton extends ConsumerWidget {
         Kept.none => null,
       },
       onPressed: () => openDownloads(context, ref, work, [version]),
+    );
+  }
+}
+
+/// Petit bouton du lecteur, près du titre. Il disparaît dès que ce qu'on écoute
+/// est sur le téléphone.
+class DownloadMark extends ConsumerWidget {
+  const DownloadMark(this.work, this.version, this.audio, {super.key});
+
+  final WorkDetail work;
+  final Version version;
+  final Resource audio;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    if (watchKept(ref, {audio.id}) == Kept.all) return const SizedBox.shrink();
+    final member = ref.watch(sessionProvider.select((s) => s.member != null));
+    final progress = ref.watch(
+      downloadsProvider.select((queue) {
+        final items = [
+          for (final item in queue.items)
+            if (item.resource == audio.id) item,
+        ];
+        if (items.isEmpty || !member) return null;
+        final transfer = Transfer(items, queue.blocked);
+        return switch (transfer.status) {
+          DownloadStatus.running ||
+          DownloadStatus.waiting => (transfer.progress * 100).round() / 100,
+          _ => null,
+        };
+      }),
+    );
+    return Stack(
+      alignment: Alignment.center,
+      children: [
+        if (progress != null)
+          SizedBox.square(
+            dimension: 34,
+            child: CircularProgressIndicator(
+              value: progress,
+              strokeWidth: 2.5,
+              color: AppColors.kept,
+              backgroundColor: AppColors.line,
+            ),
+          ),
+        RoundButton(
+          'dl',
+          progress == null ? 'Télécharger' : 'Téléchargement en cours',
+          () => openDownloads(context, ref, work, [version]),
+          color: progress == null ? AppColors.textSoft : AppColors.kept,
+          iconSize: progress == null ? 22 : 16,
+        ),
+      ],
     );
   }
 }

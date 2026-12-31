@@ -354,6 +354,7 @@ def _set_status(resource, status):
 
 EDITABLE = (
     "label", "performers", "text", "language", "translation", "translation_language", "voice",
+    "cues",
 )  # fmt: skip
 
 
@@ -430,9 +431,9 @@ def replace_files(resource_id, actor, uploads, similar_choice=""):
         _ask_about([(r.version.work, r, 1.0, [SAME_CONTENT]) for r in identical])
     resource.files.all().delete()
     _store_files(resource, inspected)
-    # Rien ne dit que le nouvel audio démarre en même temps que les autres voix.
-    resource.sync_group_id = None
-    resource.save(update_fields=["sync_group_id"])
+    # Rien ne dit que le nouvel audio suit les mêmes temps que l’ancien ou les autres voix.
+    resource.sync_group_id, resource.cues = None, {}
+    resource.save(update_fields=["sync_group_id", "cues"])
     if resource.kind == Kind.SCORE:
         _default_cover(resource.version.work)
     record(actor, "replace_files", resource, {"sha256": before}, {"sha256": hashes})
@@ -538,6 +539,8 @@ def edit(resource_id, actor, **changes):
     translated = changes.get("translation") or changes.get("translation_language")
     if translated and resource.kind != Kind.LYRICS:
         raise ValidationError({"translation": "La traduction est réservée aux paroles."})
+    if changes.get("cues") and resource.kind != Kind.AUDIO:
+        raise ValidationError({"cues": "Les paroles se calent sur un audio."})
     if changes.get("voice") and resource.kind == Kind.LYRICS:
         raise ValidationError({"voice": "Les paroles n'ont pas de voix."})
     changes = {k: v for k, v in changes.items() if k in EDITABLE and v != getattr(resource, k)}

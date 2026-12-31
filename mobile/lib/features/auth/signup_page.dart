@@ -26,6 +26,7 @@ class _SignupPageState extends ConsumerState<SignupPage>
         if (valueOf(name).isEmpty) name: 'À remplir.',
       ...checkNewPassword(valueOf('password'), valueOf('confirm')),
       if (sex == null) 'sex': 'Choisis Femme ou Homme.',
+      if (voice.isEmpty) 'voice': 'Choisis ta voix.',
       if (community == null) 'community': 'Choisis ta communauté.',
     };
     if (missing.isNotEmpty) {
@@ -37,6 +38,7 @@ class _SignupPageState extends ConsumerState<SignupPage>
         for (final name in text.keys)
           if (name != 'confirm') name: valueOf(name),
         'sex': sex,
+        'voice': voice,
         'community': community!.id,
         if (sex == 'M') 'ministry': ministry?.id,
         if (_leader) 'leader_request': true,
@@ -64,6 +66,8 @@ class _SignupPageState extends ConsumerState<SignupPage>
         Text('Identité', style: body(17, 700)),
         gap,
         ...identityFields(),
+        gap,
+        voiceField(),
         const SizedBox(height: 22),
         Text('Mon Église', style: body(17, 700)),
         gap,
@@ -78,8 +82,7 @@ class _SignupPageState extends ConsumerState<SignupPage>
                   children: [
                     Text('Demander à être dirigeant', style: body(15.5, 600)),
                     Text(
-                      'Tu commences comme choriste. Un dirigeant répondra à ta '
-                      'demande.',
+                      'Tu commences comme choriste. Les dirigeants verront ton profil, avec ton téléphone et ton e-mail, pour te répondre.',
                       style: body(13, 400, AppColors.textSoft),
                     ),
                   ],

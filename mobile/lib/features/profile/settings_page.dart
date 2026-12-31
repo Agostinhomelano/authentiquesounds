@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
@@ -41,29 +42,32 @@ class SettingsPage extends ConsumerWidget {
             children: [
               Text('Téléchargements', style: body(16, 700, AppColors.amber)),
               const SizedBox(height: 10),
-              MergeSemantics(
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text('Wi-Fi uniquement', style: body(15.5, 600)),
-                          Text(
-                            wifiOnly
-                                ? 'Les données mobiles ne sont pas utilisées'
-                                : 'Wi-Fi et données mobiles autorisés',
-                            style: body(13, 400, AppColors.textSoft),
-                          ),
-                        ],
+              // Un navigateur ne dit pas s'il passe par le Wi-Fi.
+              if (!kIsWeb) ...[
+                MergeSemantics(
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text('Wi-Fi uniquement', style: body(15.5, 600)),
+                            Text(
+                              wifiOnly
+                                  ? 'Les données mobiles ne sont pas utilisées'
+                                  : 'Wi-Fi et données mobiles autorisés',
+                              style: body(13, 400, AppColors.textSoft),
+                            ),
+                          ],
+                        ),
                       ),
-                    ),
-                    const SizedBox(width: 12),
-                    Switch(value: wifiOnly, onChanged: downloads.setWifiOnly),
-                  ],
+                      const SizedBox(width: 12),
+                      Switch(value: wifiOnly, onChanged: downloads.setWifiOnly),
+                    ],
+                  ),
                 ),
-              ),
-              const SizedBox(height: 16),
+                const SizedBox(height: 16),
+              ],
               SelectField<int>(
                 'Espace maximal',
                 value: limit,

@@ -68,18 +68,25 @@ def _authority(folder: Path):
     return key, cert
 
 
-def make_certificate(folder: Path, address: str) -> Path:
-    """Un certificat pour cette adresse. L'autorité est créée la première fois, puis gardée."""
+def _host(address):
+    try:
+        return x509.IPAddress(ipaddress.ip_address(address))
+    except ValueError:
+        return x509.DNSName(address)
+
+
+def make_certificate(folder: Path, address: str, *others: str) -> Path:
+    """Un certificat pour ces adresses, au nom de la première.
+
+    L'autorité est créée la première fois, puis gardée.
+    """
     folder.mkdir(parents=True, exist_ok=True)
     authority_key, authority = _authority(folder)
-    try:
-        host = x509.IPAddress(ipaddress.ip_address(address))
-    except ValueError:
-        host = x509.DNSName(address)
+    hosts = [_host(name) for name in (address, *others)]
     key = ec.generate_private_key(ec.SECP256R1())
     cert = (
         _builder(_name(address), authority.subject, key, 397)
-        .add_extension(x509.SubjectAlternativeName([host]), critical=False)
+        .add_extension(x509.SubjectAlternativeName(hosts), critical=False)
         .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True)
         .add_extension(_usage(digital_signature=True), critical=True)
         .add_extension(x509.ExtendedKeyUsage([ExtendedKeyUsageOID.SERVER_AUTH]), critical=False)

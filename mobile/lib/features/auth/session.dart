@@ -26,6 +26,9 @@ class Member {
     json['postnom'],
   ].where((part) => part != null && part != '').join(' ');
   String get email => json['email'] as String;
+
+  /// S, A, T ou B. X : ne sait pas encore. Vide : jamais demandée.
+  String get voice => json['voice'] as String? ?? '';
   String get phone => json['phone'] as String? ?? '';
   String? get photo => json['photo'] as String?;
   String get roleCode => json['role'] as String;

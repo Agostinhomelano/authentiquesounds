@@ -16,6 +16,9 @@ urlpatterns = [
     path("me/photo/", views.MyPhotoView.as_view(), name="my-photo"),
     path("me/leader-request/", views.MyRequestView.as_view(), name="my-leader-request"),
     path("leader-requests/", views.LeaderRequestListView.as_view(), name="leader-requests"),
+    path(
+        "leader-requests/<uuid:pk>/", views.LeaderRequestDetailView.as_view(), name="leader-request"
+    ),
     path("leader-requests/<uuid:pk>/accept/", views.AcceptView.as_view(), name="leader-accept"),
     path("leader-requests/<uuid:pk>/refuse/", views.RefuseView.as_view(), name="leader-refuse"),
     path("users/<uuid:pk>/photo/", views.PhotoView.as_view(), name="user-photo"),

@@ -1,58 +1,48 @@
 <!DOCTYPE html>
 <html lang="fr">
 <head>
-  <!--
-    If you are serving your web app in a path other than the root, change the
-    href value below to reflect the base path you are serving from.
-
-    The path provided below has to start and end with a slash "/" in order for
-    it to work correctly.
-
-    For more details:
-    * https://developer.mozilla.org/en-US/docs/Web/HTML/Element/base
-
-    This is a placeholder for base href that will be replaced by the value of
-    the `--base-href` argument provided to `flutter build`.
-  -->
+  <!-- Rempli par « flutter build --base-href » : /app/ une fois en ligne. -->
   <base href="$FLUTTER_BASE_HREF">
-
   <meta charset="UTF-8">
-  <meta content="IE=Edge" http-equiv="X-UA-Compatible">
   <meta name="description" content="Les chants de l'Église Nouvelle Apostolat Authentique.">
-
-  <!--
-    Uncomment the tag below to lay the app out underneath the parts of the
-    screen that the device obstructs, such as a display cutout, the rounded
-    corners of the screen, or a home indicator.
-
-    Without it, the browser keeps the app clear of them, and `SafeArea` and
-    `MediaQuery.paddingOf` report no padding. With it, the app covers the whole
-    screen, and it is up to the app to keep its own content out of the way,
-    which is what `SafeArea` is for.
-  -->
-  <!-- <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover"> -->
-
-  <!-- iOS meta tags & icons -->
+  <meta name="theme-color" content="#17110E">
   <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black">
   <meta name="apple-mobile-web-app-title" content="Authentic Sounds">
   <link rel="apple-touch-icon" href="icons/Icon-192.png">
-
-  <!-- Favicon -->
-  <link rel="icon" type="image/png" href="favicon.png"/>
-
+  <link rel="icon" type="image/png" href="favicon.png">
+  <link rel="manifest" href="/manifest.json">
   <title>Authentic Sounds</title>
-  <link rel="manifest" href="manifest.json">
+  <style>
+    body { background: #17110e; margin: 0; }
+    #opening { position: fixed; inset: 0; display: grid; place-items: center; }
+    #opening img { width: 112px; border-radius: 28px; animation: breathe 1.8s ease-in-out infinite alternate; }
+    @keyframes breathe { from { opacity: .45; } }
+    @media (prefers-reduced-motion: reduce) { #opening img { animation: none; } }
+  </style>
 </head>
 <body>
-  <!--
-    You can customize the "flutter_bootstrap.js" script.
-    This is useful to provide a custom configuration to the Flutter loader
-    or to give the user feedback during the initialization process.
-
-    For more details:
-    * https://docs.flutter.dev/platform-integration/web/initialization
-  -->
+  <div id="opening"><img src="icons/Icon-192.png" alt="Ouverture d'Authentic Sounds"></div>
+  <script>
+    addEventListener('flutter-first-frame', () => document.getElementById('opening')?.remove());
+    // L'ouverture sans Internet n'existe que dans le site assemblé, sous /app/.
+    if ('serviceWorker' in navigator && location.pathname.startsWith('/app/')) {
+      const workers = navigator.serviceWorker;
+      workers.register('/sw.js', { updateViaCache: 'none' }).then((site) => {
+        // Une version plus récente est prête : on l'ouvre tout de suite.
+        if (site.waiting && workers.controller) {
+          workers.addEventListener('controllerchange', () => location.reload(), { once: true });
+          site.waiting.postMessage('update');
+        }
+      }).catch(() => {});
+      // À la première visite, le moteur d'affichage est arrivé avant la réserve.
+      addEventListener('flutter-first-frame', async () => {
+        const site = await workers.ready;
+        site.active.postMessage(performance.getEntriesByType('resource').map((file) => file.name));
+      }, { once: true });
+    }
+  </script>
   <script src="flutter_bootstrap.js" async></script>
 </body>
 </html>

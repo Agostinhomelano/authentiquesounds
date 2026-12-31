@@ -6,17 +6,18 @@ import '../../app.dart';
 import '../../core/device.dart';
 import '../../core/loading.dart';
 import '../../core/theme.dart';
+import '../../core/wide.dart';
 import '../../core/widgets.dart';
 import '../auth/login_page.dart';
 import '../auth/session.dart';
 import '../library/covers.dart';
 import '../library/home_page.dart';
 import '../library/models.dart';
+import '../library/news.dart';
 import '../library/repository.dart';
 import '../library/work_widgets.dart';
 import '../player/mini_player.dart';
 import '../player/now_playing.dart';
-import '../player/player.dart';
 import '../profile/more_menu.dart';
 import 'heart.dart';
 import 'list_sheets.dart';
@@ -54,6 +55,7 @@ class ListsPage extends ConsumerWidget {
         ref.read(eventsShownProvider.notifier).show(events);
     final member = ref.watch(sessionProvider).member;
     return AppPage(
+      broad: true,
       onRefresh: member == null ? null : () => refreshLists(context, ref),
       children: [
         const SizedBox(height: 20),
@@ -61,7 +63,14 @@ class ListsPage extends ConsumerWidget {
         const SizedBox(height: 18),
         ChoiceStrip([
           ChoiceButton('Mes playlists', !events, () => show(false)),
-          ChoiceButton('Événements', events, () => show(true)),
+          ChoiceButton(
+            'Événements',
+            events,
+            () => show(true),
+            count: ref.watch(
+              newsProvider.select((news) => news.unseenEvents.length),
+            ),
+          ),
         ]),
         const SizedBox(height: 18),
         ListsView(events: events),
@@ -98,17 +107,21 @@ class _ListsViewState extends ConsumerState<ListsView> {
               'Connecte-toi pour créer des playlists et suivre les événements.',
             ),
             const SizedBox(height: 18),
-            AppButton(
-              'Se connecter',
-              onPressed: () => openPage(context, '/login'),
+            Snug(
+              AppButton(
+                'Se connecter',
+                onPressed: () => openPage(context, '/login'),
+              ),
             ),
           ]
         : [
-            AppButton(
-              widget.events ? 'Nouvel événement' : 'Nouvelle playlist',
-              icon: 'plus',
-              secondary: true,
-              onPressed: () => createList(context, event: widget.events),
+            Snug(
+              AppButton(
+                widget.events ? 'Nouvel événement' : 'Nouvelle playlist',
+                icon: 'plus',
+                secondary: true,
+                onPressed: () => createList(context, event: widget.events),
+              ),
             ),
             const SizedBox(height: 14),
             ..._content(),
@@ -145,10 +158,12 @@ class _ListsViewState extends ConsumerState<ListsView> {
       ];
     }
     return [
-      ?favorites,
-      for (final list
-          in widget.events ? byDate(lists, DateTime.now()) : lists.toList())
-        _ListLine(list, key: ValueKey(list.id)),
+      Columns([
+        ?favorites,
+        for (final list
+            in widget.events ? byDate(lists, DateTime.now()) : lists.toList())
+          _ListLine(list, key: ValueKey(list.id)),
+      ]),
     ];
   }
 }
@@ -242,40 +257,45 @@ class HomeLists extends ConsumerWidget {
             ],
           ),
           const SizedBox(height: 6),
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              spacing: 13,
-              children: [
-                _Card(
-                  'Favoris',
-                  countSongs(
-                    all
-                            .where((list) => list.isFavorites)
-                            .firstOrNull
-                            ?.works
-                            .length ??
-                        0,
-                  ),
-                  const AppIcon('heartf', size: 34, color: AppColors.amber),
-                  () => _openFavorites(context),
-                ),
-                for (final list in lists.take(10)) _ListCard(list),
-                _Card(
-                  'Nouvelle playlist',
-                  '',
-                  const AppIcon('plus', size: 30, color: AppColors.amber),
-                  () => createList(context),
-                ),
-              ],
+          _shelf(WideScreen.of(context), [
+            _Card(
+              'Favoris',
+              countSongs(
+                all
+                        .where((list) => list.isFavorites)
+                        .firstOrNull
+                        ?.works
+                        .length ??
+                    0,
+              ),
+              const AppIcon('heartf', size: 34, color: AppColors.amber),
+              () => _openFavorites(context),
             ),
-          ),
+            for (final list in lists.take(10)) _ListCard(list),
+            _Card(
+              'Nouvelle playlist',
+              '',
+              const AppIcon('plus', size: 30, color: AppColors.amber),
+              () => createList(context),
+            ),
+          ]),
         ],
       ),
     );
   }
 }
+
+/// À la souris, rien à faire glisser : les listes passent à la ligne.
+Widget _shelf(bool wide, List<Widget> cards) => wide
+    ? Wrap(spacing: 18, runSpacing: 14, children: cards)
+    : SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          spacing: 13,
+          children: cards,
+        ),
+      );
 
 class _ListCard extends ConsumerWidget {
   const _ListCard(this.list);
@@ -390,6 +410,12 @@ class _ListLine extends ConsumerWidget {
                           ].join(' · '),
                           style: body(13, 400, AppColors.textSoft),
                         ),
+                        if (ref.watch(
+                          newsProvider.select(
+                            (news) => news.events.contains(list.id),
+                          ),
+                        ))
+                          const NewMark(),
                       ],
                     ),
                   ),
@@ -492,7 +518,8 @@ class _ListPageState extends ConsumerState<ListPage> {
         ? _favorites(all)
         : all.value?.where((list) => list.id == widget.id).firstOrNull;
     return AppPage(
-      bottom: ref.watch(playerProvider) == null ? null : const MiniPlayer(),
+      broad: true,
+      bottom: MiniPlayer.under(context, ref),
       onRefresh: () => refreshLists(context, ref),
       children: [
         Row(
@@ -554,11 +581,13 @@ class _ListPageState extends ConsumerState<ListPage> {
     if (read.hasValue) _songs = read.value;
     return [
       if (list.mine && !list.isFavorites) ...[
-        AppButton(
-          'Ajouter des chants',
-          icon: 'plus',
-          secondary: true,
-          onPressed: () => openPage(context, '/lists/${list.id}/add'),
+        Snug(
+          AppButton(
+            'Ajouter des chants',
+            icon: 'plus',
+            secondary: true,
+            onPressed: () => openPage(context, '/lists/${list.id}/add'),
+          ),
         ),
         const SizedBox(height: 14),
       ],
@@ -613,14 +642,16 @@ class _ListPageState extends ConsumerState<ListPage> {
           ),
         ),
       ] else
-        for (final song in songs)
-          WorkRow(
-            song,
-            among: songs,
-            arriving: _arriving,
-            trailing: list.isFavorites ? HeartButton(song.id) : null,
-            key: ValueKey(song.id),
-          ),
+        Columns([
+          for (final song in songs)
+            WorkRow(
+              song,
+              among: songs,
+              arriving: _arriving,
+              trailing: list.isFavorites ? HeartButton(song.id) : null,
+              key: ValueKey(song.id),
+            ),
+        ]),
     ];
   }
 }

@@ -6,7 +6,9 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../app.dart';
 import '../../core/theme.dart';
+import '../../core/wide.dart';
 import '../../core/widgets.dart';
+import '../../frame.dart';
 import '../auth/session.dart';
 import '../downloads/download_widgets.dart';
 import '../library/covers.dart';
@@ -18,35 +20,25 @@ import 'player.dart';
 class PlayerPage extends ConsumerWidget {
   const PlayerPage({super.key});
 
-  /// Le chant de la page sous le lecteur, si la lecture est partie de là.
-  static bool _follows(GoRouter router, PlayerController player, int fromTop) {
-    final pages = openedPages(router).reversed;
-    final path = pages.elementAtOrNull(fromTop) ?? '';
-    final song = RegExp(r'^/song/([^/]+)$').firstMatch(path)?[1];
-    return song != null && player.heard(song);
-  }
-
-  /// La lecture a continué avec un autre chant : en quittant le lecteur, on
-  /// retrouve la page de celui qu'on entend.
+  /// En quittant le lecteur, on arrive sur la page du chant qu'on entend.
   void _leave(BuildContext context, WidgetRef ref) {
     final router = GoRouter.of(context);
+    // Le menu d'un grand écran mène ailleurs : on y va directement.
+    if (ref.read(leavingByMenuProvider).value) return;
     final player = ref.read(playerProvider.notifier);
     final id = ref.read(playerProvider)?.work.id;
     if (id == null) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      final pages = openedPages(router);
-      if (pages.length > 1 &&
-          pages.last != '/song/$id' &&
-          _follows(router, player, 0)) {
+      final under = RegExp(r'^/song/([^/]+)$')
+          .firstMatch(openedPages(router).last)?[1];
+      // La lecture est partie de cette page, puis a changé de chant.
+      if (under != null && under != id && player.heard(under)) {
         router.replace('/song/$id');
+      } else {
+        openPageOf(router, '/song/$id');
       }
     });
   }
-
-  void _openSong(BuildContext context, PlayerController player, String id) =>
-      _follows(GoRouter.of(context), player, 1)
-      ? goBack(context)
-      : openPage(context, '/song/$id');
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -57,11 +49,19 @@ class PlayerPage extends ConsumerWidget {
         if (left) _leave(context, ref);
       },
       child: AppPage(
+        broad: true,
         wood: 420,
         children: [
           Row(
             children: [
-              RoundButton('down', 'Réduire le lecteur', () => goBack(context)),
+              RoundButton(
+                'down',
+                'Réduire le lecteur',
+                () => goBack(
+                  context,
+                  now == null ? '/home' : '/song/${now.work.id}',
+                ),
+              ),
               const SizedBox(width: 44),
               Expanded(
                 child: Text(
@@ -97,27 +97,40 @@ class PlayerPage extends ConsumerWidget {
     Playback now,
     PlayerController player,
   ) {
-    final cover = min(272.0, MediaQuery.sizeOf(context).height * .32);
-    void openSong() => _openSong(context, player, now.work.id);
-    return [
-      Center(
-        child: GestureDetector(
-          excludeFromSemantics: true,
-          onTap: openSong,
-          child: SongCover(now.work, size: cover, radius: 24),
-        ),
+    final roomy = WideScreen.roomy(context);
+    final screen = MediaQuery.sizeOf(context);
+    final cover = roomy
+        ? min(440.0, min(screen.width * .4, screen.height - 180))
+        : min(272.0, screen.height * .32);
+    void openSong() => goBack(context, '/song/${now.work.id}');
+    final picture = GestureDetector(
+      excludeFromSemantics: true,
+      onTap: openSong,
+      child: SongCover(now.work, size: cover, radius: 24),
+    );
+    final controls = [
+      Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              spacing: 4,
+              children: [
+                InkWell(
+                  borderRadius: BorderRadius.circular(12),
+                  onTap: openSong,
+                  child: Semantics(
+                    header: true,
+                    child: Text(now.work.title, style: title(25)),
+                  ),
+                ),
+                Text(now.subtitle, style: body(14, 500, AppColors.textSoft)),
+              ],
+            ),
+          ),
+          DownloadMark(now.work, now.version, now.audio),
+        ],
       ),
-      const SizedBox(height: 20),
-      InkWell(
-        borderRadius: BorderRadius.circular(12),
-        onTap: openSong,
-        child: Semantics(
-          header: true,
-          child: Text(now.work.title, style: title(29)),
-        ),
-      ),
-      const SizedBox(height: 4),
-      Text(now.subtitle, style: body(14.5, 500, AppColors.textSoft)),
       const SizedBox(height: 18),
       if (now.version.audios.length > 1) ...[
         _Voices(now, player.chooseVoice),
@@ -130,7 +143,7 @@ class PlayerPage extends ConsumerWidget {
         ),
         const SizedBox(height: 8),
       ],
-      _Progress(now, player.seek),
+      SongProgress(now, player.seek),
       const SizedBox(height: 10),
       Row(
         mainAxisAlignment: MainAxisAlignment.spaceEvenly,
@@ -146,18 +159,82 @@ class PlayerPage extends ConsumerWidget {
           ),
         ],
       ),
-      const SizedBox(height: 22),
-      SongDownloadButton(now.work, now.version),
-      const SizedBox(height: 10),
+      const SizedBox(height: 14),
+      OrderChoice(player),
+      const SizedBox(height: 14),
       _LyricsButton(now.work, now.version),
-      const SizedBox(height: 10),
-      AppButton(
-        'Page du chant',
-        icon: 'music',
-        secondary: true,
-        onPressed: openSong,
+    ];
+    if (!roomy) {
+      return [Center(child: picture), const SizedBox(height: 20), ...controls];
+    }
+    return [
+      const SizedBox(height: 12),
+      Row(
+        spacing: 48,
+        children: [
+          picture,
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: controls,
+            ),
+          ),
+        ],
       ),
     ];
+  }
+}
+
+/// Dans l'ordre, le même chant en boucle, ou au hasard.
+class OrderChoice extends StatelessWidget {
+  const OrderChoice(this.player, {super.key});
+
+  final PlayerController player;
+
+  @override
+  Widget build(BuildContext context) => Row(
+    spacing: 6,
+    children: [
+      for (final (order, icon, label, name) in const [
+        (PlayOrder.normal, 'repeat', 'Dans l’ordre', 'Lire dans l’ordre'),
+        (PlayOrder.repeat, 'repeat1', 'Répéter', 'Répéter ce chant'),
+        (PlayOrder.shuffle, 'shuffle', 'Aléatoire', 'Lecture aléatoire'),
+      ])
+        Expanded(child: _button(order, icon, label, name)),
+    ],
+  );
+
+  Widget _button(PlayOrder order, String icon, String label, String name) {
+    final on = order == player.order;
+    final color = on ? AppColors.amber : AppColors.textSoft;
+    void choose() => player.setOrder(order);
+    return Semantics(
+      button: true,
+      selected: on,
+      label: name,
+      excludeSemantics: true,
+      onTap: choose,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(14),
+        onTap: choose,
+        child: SizedBox(
+          height: 48,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 4),
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Row(
+                spacing: 6,
+                children: [
+                  AppIcon(icon, color: color, size: 20),
+                  Text(label, style: body(13, on ? 700 : 500, color)),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
   }
 }
 
@@ -180,7 +257,7 @@ class _LyricsButton extends ConsumerWidget {
       icon: 'text',
       secondary: true,
       onPressed: () => exists
-          ? openPage(context, '/song/${work.id}/lyrics/${words.id}')
+          ? openPage(context, '/sing')
           : addLyrics(context, ref, work, version),
     );
   }
@@ -272,17 +349,20 @@ class _Jump extends StatelessWidget {
 }
 
 /// Barre à faire glisser. Le chant n'avance qu'au relâchement.
-class _Progress extends ConsumerStatefulWidget {
-  const _Progress(this.now, this.onSeek);
+class SongProgress extends ConsumerStatefulWidget {
+  const SongProgress(this.now, this.onSeek, {super.key, this.inline = false});
+
+  /// Les temps de chaque côté de la barre, au lieu de dessous.
+  final bool inline;
 
   final Playback now;
   final ValueChanged<Duration> onSeek;
 
   @override
-  ConsumerState<_Progress> createState() => _ProgressState();
+  ConsumerState<SongProgress> createState() => _SongProgressState();
 }
 
-class _ProgressState extends ConsumerState<_Progress> {
+class _SongProgressState extends ConsumerState<SongProgress> {
   double? _dragged;
 
   @override
@@ -295,31 +375,45 @@ class _ProgressState extends ConsumerState<_Progress> {
               .toDouble();
     final shown = (_dragged ?? heard).clamp(0.0, end);
     String text(double value) => clock(Duration(milliseconds: value.round()));
+    final slider = SliderTheme(
+      data: const SliderThemeData(
+        trackHeight: 5,
+        activeTrackColor: AppColors.amber,
+        inactiveTrackColor: AppColors.line,
+        thumbColor: AppColors.text,
+        overlayColor: Color(0x33F39A32),
+        padding: EdgeInsets.symmetric(horizontal: 8, vertical: 12),
+      ),
+      child: Slider(
+        value: shown,
+        max: end,
+        semanticFormatterCallback: (value) =>
+            '${text(value)} sur ${clock(length)}',
+        onChanged: widget.now.loading || widget.now.failed
+            ? null
+            : (value) => setState(() => _dragged = value),
+        onChangeEnd: (value) {
+          widget.onSeek(Duration(milliseconds: value.round()));
+          setState(() => _dragged = null);
+        },
+      ),
+    );
+    if (widget.inline) {
+      Widget time(String value) => ExcludeSemantics(
+        child: Text(value, style: body(12.5, 500, AppColors.textSoft)),
+      );
+      return Row(
+        spacing: 10,
+        children: [
+          time(text(shown)),
+          Expanded(child: slider),
+          time(clock(length)),
+        ],
+      );
+    }
     return Column(
       children: [
-        SliderTheme(
-          data: const SliderThemeData(
-            trackHeight: 5,
-            activeTrackColor: AppColors.amber,
-            inactiveTrackColor: AppColors.line,
-            thumbColor: AppColors.text,
-            overlayColor: Color(0x33F39A32),
-            padding: EdgeInsets.symmetric(horizontal: 8, vertical: 12),
-          ),
-          child: Slider(
-            value: shown,
-            max: end,
-            semanticFormatterCallback: (value) =>
-                '${text(value)} sur ${clock(length)}',
-            onChanged: widget.now.loading || widget.now.failed
-                ? null
-                : (value) => setState(() => _dragged = value),
-            onChangeEnd: (value) {
-              widget.onSeek(Duration(milliseconds: value.round()));
-              setState(() => _dragged = null);
-            },
-          ),
-        ),
+        slider,
         ExcludeSemantics(
           child: Row(
             children: [

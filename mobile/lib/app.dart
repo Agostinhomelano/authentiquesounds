@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'core/device.dart';
 import 'core/theme.dart';
+import 'core/wide.dart';
 import 'core/widgets.dart';
 import 'features/admin/duplicates_page.dart';
 import 'features/admin/lyrics_changes_page.dart';
@@ -23,7 +24,10 @@ import 'features/downloads/downloads_page.dart';
 import 'features/library/home_page.dart';
 import 'features/library/lyrics_page.dart';
 import 'features/library/manage.dart';
+import 'features/library/news.dart';
+import 'features/library/outbox.dart';
 import 'features/library/publish_page.dart';
+import 'features/library/waiting_page.dart';
 import 'features/library/score_page.dart';
 import 'features/library/search_page.dart';
 import 'features/library/song_page.dart';
@@ -31,15 +35,18 @@ import 'features/lists/lists_pages.dart';
 import 'features/lists/reminders.dart';
 import 'features/people/leader_requests.dart';
 import 'features/people/members_page.dart';
+import 'features/player/listens.dart';
 import 'features/player/lock_screen.dart';
 import 'features/player/mini_player.dart';
 import 'features/player/player.dart';
 import 'features/player/player_page.dart';
 import 'features/player/queue.dart';
+import 'features/player/sing_page.dart';
 import 'features/profile/edit_profile_page.dart';
 import 'features/profile/password_page.dart';
 import 'features/profile/profile_page.dart';
 import 'features/profile/settings_page.dart';
+import 'frame.dart';
 
 const _outside = {'/intro', '/login', '/signup', '/code', '/reset'};
 
@@ -105,7 +112,8 @@ final routerProvider = Provider<GoRouter>((ref) {
           (here == '/publish' || here.endsWith('/add')) &&
               !here.startsWith('/lists/') &&
               !(session.member?.canPublish ?? false) ||
-          here == '/requests' && !(session.member?.canPublish ?? false) ||
+          (here == '/requests' || here == '/sing/time' || here == '/waiting') &&
+              !(session.member?.canPublish ?? false) ||
           (here.startsWith('/structures') ||
                   here.startsWith('/members') ||
                   _adminPages.contains(here)) &&
@@ -149,6 +157,8 @@ final routerProvider = Provider<GoRouter>((ref) {
       ),
       GoRoute(path: '/player', builder: (_, _) => const PlayerPage()),
       GoRoute(path: '/queue', builder: (_, _) => const QueuePage()),
+      GoRoute(path: '/sing', builder: (_, _) => const SingPage()),
+      GoRoute(path: '/sing/time', builder: (_, _) => const TimingPage()),
       GoRoute(path: '/downloads', builder: (_, _) => const DownloadsPage()),
       GoRoute(
         path: '/lists/:id',
@@ -179,6 +189,7 @@ final routerProvider = Provider<GoRouter>((ref) {
         ],
       ),
       GoRoute(path: '/publish', builder: (_, _) => const PublishPage()),
+      GoRoute(path: '/waiting', builder: (_, _) => const WaitingPage()),
       GoRoute(
         path: '/lyrics-changes',
         builder: (_, _) => const LyricsChangesPage(),
@@ -253,8 +264,10 @@ List<String> openedPages(GoRouter router) => [
 ];
 
 /// Ouvre une page une seule fois : si elle est déjà dessous, on y revient.
-void openPage(BuildContext context, String path) {
-  final router = GoRouter.of(context);
+void openPage(BuildContext context, String path) =>
+    openPageOf(GoRouter.of(context), path);
+
+void openPageOf(GoRouter router, String path) {
   final pages = openedPages(router);
   final index = pages.lastIndexOf(path);
   if (index < 0) {
@@ -293,10 +306,15 @@ class App extends ConsumerWidget {
     ref
       ..watch(lockScreenLinkProvider)
       ..watch(playerMemoryLinkProvider)
+      ..watch(listensLinkProvider)
+      ..watch(tasksRefreshProvider)
+      ..listen(newsProvider, (_, _) {})
       ..watch(reminderLinkProvider)
       ..listen(remindersProvider, (_, _) {})
       // La file reprend dès l'ouverture, sans attendre qu'un écran la montre.
       ..listen(downloadsProvider, (_, _) {})
+      // Les ajouts faits sans réseau partent de même.
+      ..listen(outboxProvider, (_, _) {})
       ..listen(sessionProvider.select((s) => s.member != null), (_, member) {
         if (!member) ref.read(playerProvider.notifier).closeKept();
       });
@@ -309,7 +327,7 @@ class App extends ConsumerWidget {
       supportedLocales: const [Locale('fr')],
       localizationsDelegates: GlobalMaterialLocalizations.delegates,
       routerConfig: ref.watch(routerProvider),
-      builder: (_, child) => OfflineNotice(child!),
+      builder: (_, child) => OfflineNotice(WideFrame(child!)),
     );
   }
 }
@@ -343,7 +361,7 @@ class _TabPagesState extends State<_TabPages> {
     if (!mounted || !_pages.hasClients) return;
     if (_pages.page?.round() == index && _target == null) return;
     _target = index;
-    if (MediaQuery.disableAnimationsOf(context)) {
+    if (MediaQuery.disableAnimationsOf(context) || WideScreen.of(context)) {
       _pages.jumpToPage(index);
     } else {
       await _pages.animateToPage(
@@ -397,7 +415,7 @@ class _KeptPageState extends State<_KeptPage>
   }
 }
 
-class _Shell extends StatelessWidget {
+class _Shell extends ConsumerWidget {
   const _Shell(this.shell);
 
   final StatefulNavigationShell shell;
@@ -410,36 +428,48 @@ class _Shell extends StatelessWidget {
   ];
 
   @override
-  Widget build(BuildContext context) => Scaffold(
+  Widget build(BuildContext context, WidgetRef ref) => Scaffold(
     body: shell,
-    bottomNavigationBar: DecoratedBox(
-      decoration: const BoxDecoration(
-        color: AppColors.surface,
-        border: Border(top: BorderSide(color: AppColors.surfaceHigh)),
-      ),
-      child: SafeArea(
-        top: false,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(6, 6, 6, 8),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            spacing: 6,
-            children: [
-              const MiniPlayer(),
-              Row(
-                children: [
-                  for (final (index, (icon, label)) in _tabs.indexed)
-                    Expanded(child: _tab(index, icon, label)),
-                ],
+    bottomNavigationBar: WideScreen.of(context)
+        ? null
+        : DecoratedBox(
+            decoration: const BoxDecoration(
+              color: AppColors.surface,
+              border: Border(top: BorderSide(color: AppColors.surfaceHigh)),
+            ),
+            child: SafeArea(
+              top: false,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(6, 6, 6, 8),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  spacing: 6,
+                  children: [
+                    const MiniPlayer(),
+                    Row(
+                      children: [
+                        for (final (index, (icon, label)) in _tabs.indexed)
+                          Expanded(
+                            child: _tab(
+                              index,
+                              icon,
+                              label,
+                              ref.watch(
+                                    badgesProvider,
+                                  )['/${const ['home', 'library', 'search', 'lists'][index]}'] ??
+                                  0,
+                            ),
+                          ),
+                      ],
+                    ),
+                  ],
+                ),
               ),
-            ],
+            ),
           ),
-        ),
-      ),
-    ),
   );
 
-  Widget _tab(int index, String icon, String label) {
+  Widget _tab(int index, String icon, String label, int count) {
     final on = index == shell.currentIndex;
     final color = on ? AppColors.amber : AppColors.textSoft;
     return Semantics(
@@ -453,7 +483,7 @@ class _Shell extends StatelessWidget {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              AppIcon(icon, size: 23, color: color),
+              Badged(count, AppIcon(icon, size: 23, color: color)),
               const SizedBox(height: 4),
               Text(
                 label,

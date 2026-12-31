@@ -1,7 +1,10 @@
+from django.conf import settings
 from django.contrib import admin
 from django.urls import include, path
 from drf_spectacular.views import SpectacularAPIView, SpectacularSwaggerView
 from rest_framework.permissions import AllowAny
+
+from config import site
 
 admin.site.site_header = "Authentic Sounds"
 admin.site.site_title = "Authentic Sounds"
@@ -22,3 +25,5 @@ urlpatterns = [
     path("admin/", admin.site.urls),
     path("api/v1/", include(api)),
 ]
+if settings.SITE_ROOT:
+    urlpatterns += [path("", site.page), path("<path:path>", site.page)]

@@ -2,8 +2,10 @@ import 'dart:io';
 
 import 'package:authentic_sounds/core/storage/database.dart';
 import 'package:authentic_sounds/features/library/song_page.dart';
+import 'package:authentic_sounds/features/player/player.dart';
 import 'package:authentic_sounds/features/player/queue.dart';
 import 'package:drift/native.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -75,6 +77,10 @@ void main() {
     // Fermée d'un coup, puis rouverte : en pause, et rien n'est chargé.
     sound = await start(tester);
     expect(find.text('Reprendre à 1:15'), findsOneWidget);
+    final line = tester.widget<LinearProgressIndicator>(
+      find.byType(LinearProgressIndicator),
+    );
+    expect(line.value, greaterThan(0));
     expect(sound.loaded, isEmpty);
     expect(find.text('En pause'), findsOneWidget);
     await capture(tester, 'reprendre');
@@ -160,6 +166,8 @@ void main() {
 
     // Ouvrir un autre chant garde ceux qu'on a choisis, juste après lui.
     await tap(tester, find.byTooltip('Réduire le lecteur'));
+    expect(tester.widget<SongPage>(find.byType(SongPage)).id, 'w5');
+    await tap(tester, find.byTooltip('Retour'));
     await tap(tester, find.text('Chant 6'));
     await tap(tester, find.byTooltip('Écouter Alto'));
     sound.finish();
@@ -170,6 +178,46 @@ void main() {
     await tap(tester, find.byTooltip('Retour'));
     await tap(tester, find.byTooltip('Réduire le lecteur'));
     expect(tester.widget<SongPage>(find.byType(SongPage)).id, 'w4');
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('aléatoire : tous les chants, puis l’ordre d’avant', (
+    tester,
+  ) async {
+    var sound = await start(tester);
+    PlayerController player() =>
+        ProviderScope.containerOf(tester.element(find.byType(Scaffold).last))
+            .read(playerProvider.notifier);
+    await tap(tester, find.text('Chant 2'));
+    await tap(tester, find.byTooltip('Écouter Alto'));
+    final plain = player().upcoming;
+    expect(plain.toSet(), {'w1', 'w3', 'w4', 'w5', 'w6'});
+
+    // Les chants choisis passent avant le mélange ; rien ne manque.
+    player().enqueue('w5', first: true);
+    await tap(tester, find.text('Aléatoire'));
+    expect(player().upcoming.first, 'w5');
+    expect(player().upcoming.toSet(), plain.toSet());
+    final heard = {'a2'};
+    for (var i = 0; i < plain.length; i++) {
+      sound.finish();
+      await tester.pumpAndSettle();
+      heard.add(last(sound));
+    }
+    expect(heard, hasLength(plain.length + 1));
+
+    // Le choix et le mélange sont retrouvés à la réouverture.
+    final mixed = player().upcoming;
+    sound = await start(tester);
+    expect(player().order, PlayOrder.shuffle);
+    expect(player().upcoming, mixed);
+
+    // Un chant retiré ne revient pas avec l'ordre d'avant.
+    player().removeNext(mixed.first);
+    player().setOrder(PlayOrder.normal);
+    final now = player().upcoming;
+    expect(now.toSet(), mixed.skip(1).toSet());
+    expect(player().upcoming, isNot(contains(mixed.first)));
     expect(tester.takeException(), isNull);
   });
 

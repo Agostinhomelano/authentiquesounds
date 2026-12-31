@@ -278,6 +278,35 @@ class LeaderRequestListView(generics.ListAPIView):
         )
 
 
+class LeaderRequestDetailView(APIView):
+    """La fiche complète de la personne, le temps de répondre à sa demande.
+
+    Seulement pour ceux qui peuvent y répondre : les autres reçoivent 404.
+    """
+
+    permission_classes = [IsLeader]
+
+    @extend_schema(responses=serializers.LeaderRequestDetailSerializer)
+    def get(self, request, pk):
+        waiting = (
+            leaders.visible_to(request.user)
+            .filter(pk=pk, status=leaders.Status.PENDING)
+            .select_related(
+                "user__community__district__field",
+                "user__community__flock",
+                "user__ministry",
+                "user__photo",
+            )
+            .first()
+        )
+        if waiting is None:
+            raise NotFound
+        waiting.past = waiting.user.leader_requests.filter(
+            status__in=(leaders.Status.ACCEPTED, leaders.Status.REFUSED)
+        ).order_by("-created_at")[:10]
+        return Response(serializers.LeaderRequestDetailSerializer(waiting).data)
+
+
 class AcceptView(APIView):
     permission_classes = [IsLeader]
 

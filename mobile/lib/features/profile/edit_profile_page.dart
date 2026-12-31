@@ -28,6 +28,7 @@ class _EditProfilePageState extends ConsumerState<EditProfilePage>
       text[name]!.text = _before[name] as String? ?? '';
     }
     sex = _before['sex'] as String?;
+    voice = _before['voice'] as String? ?? '';
     final job = _before['ministry'] as Map<String, dynamic>?;
     if (job != null) {
       ministry = (id: job['id'] as String, name: job['label'] as String);
@@ -63,6 +64,7 @@ class _EditProfilePageState extends ConsumerState<EditProfilePage>
       for (final name in _names)
         if (valueOf(name) != (_before[name] ?? '')) name: valueOf(name),
       if (sex != _before['sex']) 'sex': sex,
+      if (voice != (_before['voice'] ?? '')) 'voice': voice,
       if (community?.id != oldCommunity) 'community': community?.id,
       if (sex == 'M' && ministry?.id != oldMinistry) 'ministry': ministry?.id,
     };
@@ -97,6 +99,8 @@ class _EditProfilePageState extends ConsumerState<EditProfilePage>
         Text('Identité', style: body(17, 700)),
         gap,
         ...identityFields(),
+        gap,
+        voiceField(),
         gap,
         phoneField(),
         const SizedBox(height: 22),

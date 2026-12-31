@@ -160,6 +160,10 @@ class FakeDevice extends Device {
   @override
   Future<Directory> folder() async => directory!;
   @override
+  Future<Directory> waiting(String member) async =>
+      Directory('${directory!.path}/waiting/$member')
+        ..createSync(recursive: true);
+  @override
   Future<int> pdfPages(String path) async => 3;
   @override
   Future<Uint8List> pdfPicture(String path, int page, int width) async {
@@ -354,6 +358,7 @@ Map<String, dynamic> resource(
   String? voice,
   String text = '',
   String? sync,
+  Map<String, dynamic> cues = const {},
   String translation = '',
 }) => {
   'id': id,
@@ -378,6 +383,7 @@ Map<String, dynamic> resource(
   'translation': translation,
   'translation_language': translation.isEmpty ? '' : 'Français',
   'sync_group_id': sync,
+  'cues': cues,
   'published_at': '2026-12-28T10:00:00Z',
   'files': text.isNotEmpty
       ? <Object>[]
@@ -507,6 +513,11 @@ Future<void> press(WidgetTester tester, String label, [Finder? next]) async {
     ) {
       await Future<void>.delayed(const Duration(milliseconds: 20));
       await tester.pump(const Duration(milliseconds: 50));
+    }
+    // Ce qui s'enregistre encore finit aussi dans le vrai temps.
+    for (var i = 0; i < 5; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      await tester.pump();
     }
   });
   // Pas « settle » : un bouton peut tourner derrière une question.

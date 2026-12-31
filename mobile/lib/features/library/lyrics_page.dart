@@ -10,6 +10,7 @@ import '../player/mini_player.dart';
 import 'lyrics_editor.dart';
 import 'models.dart';
 import 'my_lyrics.dart';
+import 'outbox.dart';
 import 'repository.dart';
 import 'work_widgets.dart';
 
@@ -227,9 +228,21 @@ class _LyricsPageState extends ConsumerState<LyricsPage> {
         if (forAll)
           (
             label: 'Enregistrer pour tous',
-            done: 'Paroles mises à jour pour tous.',
-            save: (text, translation) =>
-                mine.saveForAll(work, version, lyrics, text, translation),
+            done: null,
+            save: (text, translation) async {
+              final sent = await mine.saveForAll(
+                work,
+                version,
+                lyrics,
+                text,
+                translation,
+              );
+              if (!mounted) return;
+              showMessage(
+                context,
+                sent ? 'Paroles mises à jour pour tous.' : keptMessage,
+              );
+            },
           ),
         (
           label: forAll ? 'Enregistrer pour moi' : 'Enregistrer',

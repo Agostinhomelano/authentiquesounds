@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Authentic Sounds · Les chants de l’Église</title>
+<meta name="description" content="Audios par voix, paroles et programmes de l’Église Nouvelle Apostolat Authentique, dans une seule application.">
+<meta name="theme-color" content="#9C4817">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Authentic Sounds">
+<link rel="manifest" href="/manifest.json">
+<link rel="icon" type="image/png" href="/icons/favicon.png">
+<link rel="apple-touch-icon" href="/icons/Icon-192.png">
+<link rel="preload" href="/fonts/Gloock.ttf" as="font" type="font/ttf" crossorigin>
+<link rel="stylesheet" href="/site.css">
+</head>
+<body>
+<header class="hero">
+  <div class="wrap">
+    <p class="brand"><img src="/icons/icone.svg" alt="" width="44" height="44">Authentic Sounds</p>
+    <div class="hero-grid">
+      <div>
+        <h1>Les chants de l’Église, toujours avec toi</h1>
+        <p class="lead">Écoute ta voix, suis les paroles et prépare le prochain culte. Une seule application pour les chorales de l’Église Nouvelle Apostolat Authentique.</p>
+        <div class="actions">
+          <a class="button" href="/app/">Ouvrir l’application web</a>
+          <a class="button second" id="get" href="#installer">Télécharger l’application</a>
+        </div>
+        <p class="small">Android, iPhone et ordinateur.</p>
+      </div>
+      <img class="phone" src="/images/lecteur.webp" width="720" height="1480" alt="Le lecteur : choix de la voix, avance, répétition et lecture aléatoire.">
+    </div>
+  </div>
+</header>
+
+<main>
+  <section class="wrap feature">
+    <div>
+      <h2>Apprends ta voix</h2>
+      <p>Soprano, alto, ténor ou basse : choisis ta voix et écoute-la seule, ou le chœur complet. Recule de dix secondes et répète un passage autant qu’il le faut.</p>
+      <h2>Suis les paroles</h2>
+      <p>Quand un chant est calé, chaque phrase s’éclaire au moment de la chanter.</p>
+    </div>
+    <img class="phone" src="/images/paroles.webp" width="720" height="1480" loading="lazy" alt="Les paroles d’un chant, la phrase en cours est éclairée.">
+  </section>
+
+  <section class="wrap feature turned">
+    <div>
+      <h2>Écoute sans Internet</h2>
+      <p>Télécharge tes chants une fois. Tu les retrouves ensuite dans l’application, même sans connexion, sur le téléphone comme sur l’ordinateur.</p>
+      <h2>Prépare le culte</h2>
+      <p>Les programmes réunissent les chants du prochain service divin. Chacun sait quoi répéter avant de venir.</p>
+    </div>
+    <img class="phone" src="/images/telechargements.webp" width="720" height="1480" loading="lazy" alt="La page des téléchargements, avec les chants disponibles sans Internet.">
+  </section>
+
+  <section class="install" id="installer">
+    <div class="wrap">
+      <h2>Installe l’application</h2>
+      <div class="cards">
+        <article id="android">
+          <h3>Android</h3>
+          <ol>
+            <li>Télécharge le fichier, puis ouvre&#8209;le.</li>
+            <li>Si Android le demande, autorise l’installation depuis ton navigateur.</li>
+            <li>Les mises à jour te seront ensuite proposées dans l’application.</li>
+          </ol>
+          <a class="button" id="apk" href="/api/v1/app/file/" download hidden>Télécharger pour Android</a>
+          <p class="small" id="apk-details">Le fichier n’est pas disponible pour le moment.</p>
+        </article>
+        <article id="iphone">
+          <h3>iPhone et iPad</h3>
+          <ol>
+            <li>Ouvre cette page dans <b>Safari</b>.</li>
+            <li>Touche <b>Partager</b> <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M12 15V3m0 0L8 7m4-4 4 4M7 11H5v10h14V11h-2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>, puis <b>Sur l’écran d’accueil</b>.</li>
+            <li>Touche <b>Ajouter</b>, puis ouvre l’application depuis son icône et connecte-toi.</li>
+          </ol>
+        </article>
+        <article id="ordinateur">
+          <h3>Ordinateur</h3>
+          <ol>
+            <li>Ouvre cette page dans <b>Chrome</b> ou <b>Edge</b>.</li>
+            <li>Clique sur l’icône d’installation, à droite de l’adresse.</li>
+            <li>Sur Mac, avec Safari : <b>Fichier</b>, puis <b>Ajouter au Dock</b>.</li>
+          </ol>
+          <button class="button" id="install" hidden>Installer sur cet ordinateur</button>
+        </article>
+      </div>
+      <p class="small">L’ajout de chants et la lecture des partitions se font dans l’application Android.</p>
+    </div>
+  </section>
+</main>
+
+<footer class="wrap">
+  <img src="/images/embleme.svg" alt="" width="72" height="72">
+  <p>Église Nouvelle Apostolat Authentique</p>
+  <a href="/app/">Ouvrir l’application web</a>
+</footer>
+<script src="/site.js"></script>
+</body>
+</html>

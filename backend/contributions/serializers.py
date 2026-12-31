@@ -106,6 +106,31 @@ class SimilarSerializer(serializers.Serializer):
     score = serializers.FloatField()
 
 
+class CuesSerializer(serializers.Serializer):
+    lines = serializers.IntegerField(min_value=1, max_value=2000)
+    at = serializers.ListField(
+        child=serializers.ListField(
+            child=serializers.IntegerField(min_value=0, max_value=86_400_000),
+            min_length=2,
+            max_length=2,
+        ),
+        allow_empty=False,
+        max_length=2000,
+        help_text="[millisecondes, numéro de ligne], dans l'ordre du chant.",
+    )
+
+    def validate(self, attrs):
+        # Une correction partielle de la fiche n'autorise pas des repères partiels.
+        if attrs.keys() != {"lines", "at"}:
+            raise serializers.ValidationError("Il manque les lignes ou les moments.")
+        times = [time for time, _ in attrs["at"]]
+        if times != sorted(set(times)):
+            raise serializers.ValidationError({"at": "Les moments doivent se suivre."})
+        if any(line >= attrs["lines"] for _, line in attrs["at"]):
+            raise serializers.ValidationError({"at": "Cette ligne n'existe pas."})
+        return {"lines": attrs["lines"], "at": attrs["at"]}
+
+
 class EditSerializer(serializers.ModelSerializer):
     text = serializers.CharField(max_length=20_000, required=False)
     voice = serializers.SlugRelatedField(
@@ -115,12 +140,13 @@ class EditSerializer(serializers.ModelSerializer):
         allow_null=True,
         help_text="Vide : le chœur complet.",
     )
+    cues = CuesSerializer(required=False, help_text="Paroles calées sur cet audio.")
 
     class Meta:
         model = Resource
         fields = [
             "label", "performers", "text", "language", "translation", "translation_language",
-            "voice",
+            "voice", "cues",
         ]  # fmt: skip
 
 

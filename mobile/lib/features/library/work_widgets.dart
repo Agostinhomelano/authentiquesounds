@@ -7,6 +7,7 @@ import '../../app.dart';
 import '../../core/api.dart';
 import '../../core/loading.dart';
 import '../../core/theme.dart';
+import '../../core/wide.dart';
 import '../../core/widgets.dart';
 import '../downloads/download_widgets.dart';
 import '../player/now_playing.dart';
@@ -14,6 +15,7 @@ import '../player/player.dart';
 import '../player/queue.dart';
 import 'covers.dart';
 import 'models.dart';
+import 'news.dart';
 import 'repository.dart';
 
 /// Tirer la page vers le bas. Sans réseau, on le dit et les chants restent là.
@@ -33,7 +35,11 @@ class WorkRow extends ConsumerWidget {
     this.onTap,
     this.trailing,
     this.arriving = false,
+    this.note,
   });
+
+  /// Pourquoi ce chant est proposé, à la place de l'auteur.
+  final String? note;
 
   final Work work;
 
@@ -50,6 +56,9 @@ class WorkRow extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final kept = watchKept(ref, work.files);
+    final fresh = ref.watch(
+      newsProvider.select((news) => news.songs.contains(work.id)),
+    );
     final playing = ref.watch(nowPlayingProvider(work.id));
     final row = InkWell(
       borderRadius: BorderRadius.circular(12),
@@ -93,7 +102,7 @@ class WorkRow extends ConsumerWidget {
                     ),
                   ),
                   Text(
-                    work.byline,
+                    note ?? work.byline,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: body(13, 400, AppColors.textSoft),
@@ -102,6 +111,7 @@ class WorkRow extends ConsumerWidget {
                   Wrap(
                     spacing: 10,
                     children: [
+                      if (fresh) const NewMark(),
                       if (playing != null) PlayingLabel(playing),
                       if (kept != Kept.none) KeptLabel(kept),
                       if (work.audio.isNotEmpty) _mark('audio', 'Audio'),
@@ -190,8 +200,10 @@ class WorkResults extends ConsumerWidget {
             padding: const EdgeInsets.symmetric(vertical: 24),
             child: Text(empty, style: body(15, 400, AppColors.textSoft)),
           ),
-        for (final work in works)
-          rowOf?.call(work) ?? WorkRow(work, among: works),
+        Columns([
+          for (final work in works)
+            rowOf?.call(work) ?? WorkRow(work, among: works),
+        ]),
         if (limit == null && data.more)
           Padding(
             padding: const EdgeInsets.all(20),
@@ -316,9 +328,12 @@ class ChoiceStrip extends StatelessWidget {
   final List<Widget> children;
 
   @override
-  Widget build(BuildContext context) => SingleChildScrollView(
-    scrollDirection: Axis.horizontal,
-    clipBehavior: Clip.none,
-    child: Row(spacing: 8, children: children),
-  );
+  Widget build(BuildContext context) => WideScreen.of(context)
+      // La souris ne fait pas glisser une ligne : tout reste visible.
+      ? Wrap(spacing: 8, runSpacing: 8, children: children)
+      : SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          clipBehavior: Clip.none,
+          child: Row(spacing: 8, children: children),
+        );
 }

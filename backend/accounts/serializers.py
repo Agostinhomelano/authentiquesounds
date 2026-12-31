@@ -33,7 +33,7 @@ class ProfileSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = User
-        fields = ["nom", "postnom", "prenom", "sex", "phone", "community", "ministry"]
+        fields = ["nom", "postnom", "prenom", "sex", "voice", "phone", "community", "ministry"]
 
     def validate(self, attrs):
         sex = attrs.get("sex", getattr(self.instance, "sex", None))
@@ -97,7 +97,8 @@ class UserSerializer(serializers.ModelSerializer):
         model = User
         fields = [
             "id", "email", "email_verified", "phone", "nom", "postnom", "prenom", "sex",
-            "role", "level", "leads", "photo", "community", "ministry", "is_active", "created_at",
+            "voice", "role", "level", "leads", "photo", "community", "ministry", "is_active",
+            "created_at",
         ]  # fmt: skip
         read_only_fields = fields
 
@@ -157,6 +158,31 @@ class LeaderRequestSerializer(serializers.ModelSerializer):
             "id", "user", "name", "photo", "ministry", "community", "flock", "district",
             "message", "created_at",
         ]  # fmt: skip
+
+
+class ApplicantSerializer(serializers.ModelSerializer):
+    """Tout ce que la personne a déclaré, pour vérifier qui elle est avant de répondre."""
+
+    community = CommunityDetailSerializer()
+    ministry = MinistryDetailSerializer()
+    photo = serializers.CharField(source="photo_url", allow_null=True)
+
+    class Meta:
+        model = User
+        fields = [
+            "id", "nom", "postnom", "prenom", "sex", "voice", "email", "phone", "photo",
+            "community", "ministry", "created_at",
+        ]  # fmt: skip
+        read_only_fields = fields
+
+
+class LeaderRequestDetailSerializer(serializers.ModelSerializer):
+    user = ApplicantSerializer()
+    past = AskSerializer(many=True, help_text="Ses demandes déjà acceptées ou refusées.")
+
+    class Meta:
+        model = LeaderRequest
+        fields = ["id", "message", "created_at", "user", "past"]
 
 
 class PhotoSerializer(serializers.Serializer):

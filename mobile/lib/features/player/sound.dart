@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:just_audio/just_audio.dart';
 
@@ -24,8 +25,12 @@ class Sound {
   Stream<Duration> get positions => _player.positionStream;
   Duration get position => _player.position;
 
-  Future<void> load(Uri address, Duration start) =>
-      _player.setUrl('$address', initialPosition: start);
+  Future<void> load(Uri address, Duration start) async {
+    // Dans un navigateur, le module (just_audio_web 0.4.16) rejoue toujours le
+    // premier chant ouvert. L'arrêter lui fait oublier ce chant.
+    if (kIsWeb) await _player.stop();
+    await _player.setUrl('$address', initialPosition: start);
+  }
 
   /// Se termine à la fin du chant : ne pas l'attendre.
   Future<void> play() => _player.play();

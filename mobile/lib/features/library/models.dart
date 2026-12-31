@@ -1,3 +1,5 @@
+import 'package:flutter/foundation.dart' show kIsWeb;
+
 /// Une voix du chœur, ou une division : Soprano 1 est de la famille Soprano.
 class Voice {
   const Voice(this.code, this.name, this.position, {String? family})
@@ -131,8 +133,20 @@ class Version {
     for (final voice in voices) ?find('SCORE', voice.code),
   ];
 
-  /// Ce qui se télécharge. Les paroles sont toujours sur le téléphone.
-  List<Resource> get downloadable => [...audios, ...scores];
+  /// Ce qui se télécharge. Les paroles sont toujours gardées. Un navigateur ne
+  /// sait pas encore ouvrir les partitions.
+  List<Resource> get downloadable => [...audios, if (!kIsWeb) ...scores];
+
+  /// Les voix enregistrées ensemble partagent les mêmes repères.
+  Cues? cuesOf(Resource audio) =>
+      audio.cues ??
+      (audio.syncGroup == null
+          ? null
+          : resources
+                .where((other) => other.syncGroup == audio.syncGroup)
+                .map((other) => other.cues)
+                .nonNulls
+                .firstOrNull);
 
   Resource? get lyrics =>
       resources.where((resource) => resource.kind == 'LYRICS').firstOrNull;
@@ -166,6 +180,7 @@ class Resource {
       translation = json['translation'] as String? ?? '',
       translationLanguage = json['translation_language'] as String? ?? '',
       syncGroup = json['sync_group_id'] as String?,
+      cues = Cues.read(json['cues']),
       files = [
         for (final file in json['files'] as List)
           ResourceFile.fromJson(file as Map<String, dynamic>),
@@ -191,6 +206,9 @@ class Resource {
 
   /// Les voix d'un même groupe ont été enregistrées ensemble.
   final String? syncGroup;
+
+  /// Quand chaque phrase est chantée, si quelqu'un l'a noté pour cet audio.
+  final Cues? cues;
 
   /// Un seul pour un audio ou un PDF, un par page pour des photos.
   final List<ResourceFile> files;
@@ -227,6 +245,48 @@ class Resource {
     return '${seconds ~/ 60}:${'${seconds % 60}'.padLeft(2, '0')}';
   }
 }
+
+/// Le moment où commence chaque phrase. Un refrain y revient plusieurs fois.
+class Cues {
+  const Cues(this.lines, this.at);
+
+  static Cues? read(Object? json) {
+    if (json is! Map || json['at'] is! List) return null;
+    return Cues(json['lines'] as int, [
+      for (final cue in json['at'] as List)
+        (Duration(milliseconds: (cue as List)[0] as int), cue[1] as int),
+    ]);
+  }
+
+  /// Nombre de phrases du texte suivi. S'il change, les repères ne valent plus.
+  final int lines;
+  final List<(Duration, int)> at;
+
+  /// La phrase chantée à ce moment. Rien avant la première.
+  int? lineAt(Duration time) =>
+      at.where((cue) => cue.$1 <= time).lastOrNull?.$2;
+
+  /// Le passage de cette phrase le plus proche de ce moment.
+  Duration? nearest(int line, Duration time) {
+    Duration? best;
+    for (final (start, sung) in at) {
+      if (sung != line) continue;
+      if (best == null || (start - time).abs() < (best - time).abs()) {
+        best = start;
+      }
+    }
+    return best;
+  }
+}
+
+/// Une phrase des paroles. `first` : elle ouvre une strophe.
+typedef SingLine = ({String text, bool first});
+
+List<SingLine> singLines(String text) => [
+  for (final strophe in parseLyrics(text))
+    for (final (i, line) in strophe.lines.split('\n').indexed)
+      (text: line, first: i == 0),
+];
 
 class Strophe {
   const Strophe(this.name, this.lines, {this.refrain = false});

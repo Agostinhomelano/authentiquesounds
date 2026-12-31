@@ -135,6 +135,35 @@ class LibraryRepository {
     return [for (final id in ids) ?found[id]];
   }
 
+  /// Tous les chants connus.
+  Future<List<String>> ids() => (_db.selectOnly(
+    _db.songs,
+  )..addColumns([_db.songs.id])).map((row) => row.read(_db.songs.id)!).get();
+
+  /// Sans réseau : les chants connus dont le titre contient l'autre.
+  Future<List<Map<String, dynamic>>> similar(String title) async {
+    final wanted = normalize(title);
+    if (wanted.isEmpty) return const [];
+    bool close(String other) =>
+        other == wanted ||
+        other.length > 4 &&
+            wanted.length > 4 &&
+            (other.contains(wanted) || wanted.contains(other));
+    final songs = _db.songs;
+    final keys = await (_db.selectOnly(
+      songs,
+    )..addColumns([songs.id, songs.titleKey])).get();
+    final found = await worksOf(
+      [
+        for (final row in keys)
+          if (close(row.read(songs.titleKey)!)) row.read(songs.id)!,
+      ].take(5).toList(),
+    );
+    return [
+      for (final work in found) {'work': work.id, 'title': work.title},
+    ];
+  }
+
   Future<List<CategoryRow>> categories() => (_db.select(
     _db.categories,
   )..orderBy([(row) => OrderingTerm.asc(row.position)])).get();

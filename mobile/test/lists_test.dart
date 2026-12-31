@@ -570,7 +570,13 @@ void main() {
           resource('r2', 'LYRICS', text: 'Pour nous tous'),
         ],
       );
-      return (201, <String, Object>{});
+      return (
+        201,
+        {
+          'work': 'w1',
+          'resource': {'version': 'v1'},
+        },
+      );
     };
     await start(tester);
     await tap(tester, find.text('Grâce infinie'));
@@ -580,7 +586,14 @@ void main() {
     await tap(tester, find.text('Enregistrer pour tous'));
     expect(find.text('Enregistrer pour tous'), findsOneWidget);
     cut = false;
+    server.offline = true;
     await tap(tester, find.text('Enregistrer pour tous'));
+    expect(find.textContaining('Enregistré.'), findsOneWidget);
+    expect(keys, hasLength(1));
+    // Le réseau revient : elles partent seules.
+    server.offline = false;
+    await tester.pump(const Duration(seconds: 61));
+    await tester.pumpAndSettle();
     expect(keys, hasLength(2));
     expect(keys.toSet(), hasLength(1));
     expect(server.copies, isEmpty);

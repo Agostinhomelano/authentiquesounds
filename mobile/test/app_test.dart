@@ -164,6 +164,8 @@ void main() {
     await choose(tester, 'Ministère', 'Diacre');
     await tapText(tester, 'Femme');
     expect(find.text('Ministère'), findsNothing);
+    expect(find.text('Choisis ta voix.'), findsOneWidget);
+    await tapText(tester, 'Soprano');
 
     for (final (label, value) in [
       ('Nom', 'Kabongo'),
@@ -210,6 +212,7 @@ void main() {
     final json = jsonDecode(form.body) as Map<String, dynamic>;
     expect(json['community'], 'c1');
     expect(json['sex'], 'F');
+    expect(json['voice'], 'S');
     expect(json.containsKey('ministry'), isFalse);
     expect(json.containsKey('role'), isFalse);
     expect(json.containsKey('confirm'), isFalse);

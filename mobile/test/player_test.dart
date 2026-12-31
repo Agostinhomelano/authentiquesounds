@@ -303,11 +303,9 @@ void main() {
     await tap(on(LibraryPage, 'Chant 10'));
     expect(find.text('En lecture'), findsNothing);
     await tap(find.text('Soprano'));
-    expect(find.text('Télécharger'), findsOneWidget);
-    await tester.ensureVisible(find.text('Page du chant'));
-    await tester.pumpAndSettle();
+    expect(find.byTooltip('Télécharger'), findsOneWidget);
     await capture(tester, 'lecteur-boutons');
-    await tap(find.text('Page du chant'));
+    await tap(find.byTooltip('Réduire le lecteur'));
     expect(title(), '10');
     expect(find.text('En lecture'), findsOneWidget);
     await capture(tester, 'fiche-en-lecture');
@@ -324,9 +322,8 @@ void main() {
     await tap(find.text('Soprano · Arrangement original'));
     sound.finish();
     await tester.pumpAndSettle();
-    await tester.ensureVisible(find.text('Page du chant'));
-    await tester.pumpAndSettle();
-    await tap(find.text('Page du chant'));
+    // Toucher le titre fait pareil.
+    await tap(on(PlayerPage, 'Chant 22'));
     expect(title(), '22');
     expect(find.byType(PlayerPage), findsNothing);
 
@@ -338,11 +335,18 @@ void main() {
     await tap(find.byTooltip('Pause'));
     expect(on(LibraryPage, 'En pause'), findsOneWidget);
 
-    // Lire la page d'un autre chant n'est pas interrompu.
+    // Depuis la page d'un autre chant ou la liste, on arrive aussi sur lui ;
+    // « Retour » ramène là où l'on était.
     await tap(on(LibraryPage, 'Chant 23'));
     await tap(find.text('Soprano · Arrangement original'));
     await tap(find.byTooltip('Réduire le lecteur'));
+    expect(title(), '22');
+    await tap(find.byTooltip('Retour'));
     expect(title(), '23');
+    await tap(find.byTooltip('Retour'));
+    await tap(find.text('Soprano · Arrangement original'));
+    await tap(find.byTooltip('Réduire le lecteur'));
+    expect(title(), '22');
     await tap(find.byTooltip('Fermer le lecteur'));
     await tap(find.byTooltip('Retour'));
     expect(find.text('En pause'), findsNothing);
@@ -409,12 +413,30 @@ void main() {
     await tester.pumpAndSettle();
     expect(last(), id(2));
 
-    // Dernier chant : la lecture s'arrête.
-    final count = sound.loaded.length;
+    // Dernier chant : on repart du premier, puis on recule jusqu'au dernier.
     sound.finish();
     await tester.pumpAndSettle();
-    expect(sound.loaded, hasLength(count));
-    expect(find.byTooltip('Lecture'), findsOneWidget);
+    expect(last(), id(0));
+    expect(sound.playing, isTrue);
+    await tester.tap(find.byTooltip('Chant précédent'));
+    await tester.pumpAndSettle();
+    expect(last(), id(2));
+    final count = sound.loaded.length;
+
+    // En boucle : le même chant recommence, sans être chargé de nouveau.
+    await tester.tap(find.text('Répéter'));
+    await tester.pumpAndSettle();
+    for (var i = 0; i < 2; i++) {
+      sound.advanceTo(const Duration(seconds: 200));
+      sound.finish();
+      await tester.pumpAndSettle();
+      expect(sound.loaded, hasLength(count));
+      expect(sound.position, Duration.zero);
+      expect(sound.playing, isTrue);
+      expect(find.byTooltip('Pause'), findsOneWidget);
+    }
+    await tester.tap(find.text('Dans l’ordre'));
+    await tester.pumpAndSettle();
 
     // Loin du début, « précédent » reprend le chant ; au début, il recule.
     sound.advanceTo(const Duration(seconds: 40));

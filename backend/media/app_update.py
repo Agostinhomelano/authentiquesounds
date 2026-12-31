@@ -2,11 +2,12 @@
 
 import hashlib
 import json
-import shutil
 from pathlib import Path
 from types import SimpleNamespace
 
-from django.conf import settings
+from django.core.cache import cache
+from django.core.files.base import File
+from django.core.files.storage import default_storage
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema
 from rest_framework import serializers
@@ -20,6 +21,8 @@ from .streaming import serve
 
 APPLICATION = "cd.enaa.authentic_sounds"
 FOLDER = "app"
+ANNOUNCE = f"{FOLDER}/latest.json"
+REMEMBERED = 60  # secondes : chaque ouverture de l'application pose la question
 MIME = "application/vnd.android.package-archive"
 
 
@@ -27,15 +30,23 @@ class Refused(Exception):
     """Cette version ne peut pas être publiée."""
 
 
-def _folder():
-    return Path(settings.MEDIA_ROOT) / FOLDER
+def _key(release):
+    return f"{FOLDER}/{release['sha256'][:16]}.apk"
+
+
+def _read():
+    try:
+        with default_storage.open(ANNOUNCE) as file:
+            return json.loads(file.read())
+    except FileNotFoundError:
+        return None
 
 
 def latest():
-    try:
-        return json.loads((_folder() / "latest.json").read_text(encoding="utf8"))
-    except FileNotFoundError:
-        return None
+    release = cache.get(ANNOUNCE)
+    if release is None and (release := _read()):
+        cache.set(ANNOUNCE, release, REMEMBERED)
+    return release
 
 
 def publish(build_folder, notes=""):
@@ -48,7 +59,7 @@ def publish(build_folder, notes=""):
     if made["applicationId"] != APPLICATION or made["variantName"] != "release":
         raise Refused("Ce n'est pas la version à publier d'Authentic Sounds.")
     [element] = made["elements"]
-    now = latest()
+    now = _read()
     if now and element["versionCode"] <= now["build"]:
         raise Refused(
             f"La version {now['version']}+{now['build']} est déjà publiée. "
@@ -57,10 +68,6 @@ def publish(build_folder, notes=""):
     apk = source / element["outputFile"]
     with apk.open("rb") as file:
         sha256 = hashlib.file_digest(file, "sha256").hexdigest()
-    folder = _folder()
-    folder.mkdir(parents=True, exist_ok=True)
-    name = f"{sha256[:16]}.apk"
-    shutil.copyfile(apk, folder / name)
     release = {
         "version": element["versionName"],
         "build": element["versionCode"],
@@ -68,16 +75,18 @@ def publish(build_folder, notes=""):
         "sha256": sha256,
         "notes": notes,
     }
+    key = _key(release)
+    if not default_storage.exists(key):
+        with apk.open("rb") as file:
+            default_storage.save(key, File(file))
     # L'annonce ne change qu'une fois le fichier entièrement copié.
-    draft = folder / "latest.part"
-    draft.write_text(json.dumps(release, ensure_ascii=False), encoding="utf8")
-    draft.replace(folder / "latest.json")
-    for old in folder.glob("*.apk"):
-        if old.name != name:
-            try:
-                old.unlink()
-            except PermissionError:
-                pass  # un téléphone le lit encore : il partira la prochaine fois
+    default_storage.replace(ANNOUNCE, json.dumps(release, ensure_ascii=False).encode())
+    cache.delete(ANNOUNCE)
+    if now and _key(now) != key:
+        try:
+            default_storage.delete(_key(now))
+        except PermissionError:
+            pass  # un téléphone le lit encore
     return release
 
 
@@ -113,8 +122,7 @@ class AppFileView(APIView):
         release = latest()
         if release is None:
             raise NotFound
-        key = f"{FOLDER}/{release['sha256'][:16]}.apk"
         file = SimpleNamespace(
-            sha256=release["sha256"], size=release["size"], storage_key=key, mime=MIME
+            sha256=release["sha256"], size=release["size"], storage_key=_key(release), mime=MIME
         )
         return serve(request, file, f"authentic-sounds-{release['version']}.apk", True)

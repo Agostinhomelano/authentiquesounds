@@ -42,6 +42,13 @@ def test_only_our_server_is_accepted(tmp_path):
         _call(ours, trusted, "10.0.0.6")
 
 
+def test_one_certificate_serves_several_networks(tmp_path):
+    file = make_certificate(tmp_path, "10.0.0.5", "192.168.1.2")
+    assert file.name == "10.0.0.5.pem"
+    for address in ("10.0.0.5", "192.168.1.2"):
+        assert _call(file, tmp_path / "authority.pem", address) == b"bonjour"
+
+
 def test_the_authority_stays_when_the_address_changes(tmp_path):
     make_certificate(tmp_path, "10.0.0.5")
     before = (tmp_path / "authority.pem").read_bytes()

@@ -97,7 +97,13 @@ void main() {
     expect(request!['message'], 'Je dirige les altos');
     expect(find.textContaining('Tu restes choriste'), findsOneWidget);
     await capture(tester, 'demande-en-attente');
-    await tap(tester, find.text('Annuler ma demande'));
+    await tap(tester, find.text('Abandonner ma demande'));
+    await capture(tester, 'demande-abandonner');
+    await tap(tester, find.text('Garder'));
+    expect(request!['status'], 'PENDING');
+    await tap(tester, find.text('Abandonner ma demande'));
+    await tap(tester, find.text('Abandonner'));
+    expect(find.text('Demande abandonnée.'), findsOneWidget);
     expect(find.text('Demander à être dirigeant'), findsOneWidget);
 
     request = {'status': 'REFUSED', 'reason': 'Parlons-en dimanche'};
@@ -160,6 +166,37 @@ void main() {
     ];
     server.routes['GET leader-requests/'] = (_) =>
         (200, {'count': waiting.length, 'next': null, 'results': waiting});
+    for (final id in ['q1', 'q2']) {
+      server.routes['GET leader-requests/$id/'] = (_) => (
+        200,
+        {
+          'id': id,
+          'message': '',
+          'created_at': '2026-12-29T10:00:00Z',
+          'user': member({
+            'id': 'u2',
+            'nom': 'Mbuyi',
+            'postnom': 'Kalala',
+            'prenom': 'Ruth',
+            'phone': id == 'q1' ? '+243810555014' : '',
+            'email': 'ruth@exemple.cd',
+            'voice': 'A',
+            'photo': null,
+            'created_at': '2026-12-20T10:00:00Z',
+          }),
+          'past': [
+            if (id == 'q1')
+              {
+                'message': '',
+                'status': 'REFUSED',
+                'reason': 'Pas encore',
+                'created_at': '2026-12-21T10:00:00Z',
+                'decided_at': '2026-12-22T10:00:00Z',
+              },
+          ],
+        },
+      );
+    }
     String? reason;
     server.routes['POST leader-requests/q1/refuse/'] = (sent) {
       reason = body(sent)['reason'] as String;
@@ -176,6 +213,18 @@ void main() {
     await capture(tester, 'demandes');
     await tap(tester, find.text('Ruth Mbuyi'));
     expect(button(tester, 'Valider').onPressed, isNull);
+    for (final text in [
+      '+243810555014',
+      'ruth@exemple.cd',
+      'Alto',
+      'Kinshasa',
+      '20 décembre 2026',
+      'Demande refusée le 22 décembre 2026 : Pas encore',
+    ]) {
+      expect(find.text(text), findsOneWidget);
+    }
+    expect(find.text('Non renseigné'), findsNothing);
+    await capture(tester, 'demande-fiche');
     await tap(tester, find.text('Refuser'));
     await write(tester, 'Motif (facultatif)', 'Parlons-en');
     await capture(tester, 'demande-repondre');
@@ -183,6 +232,7 @@ void main() {
     expect(reason, 'Parlons-en');
     expect(find.text('Ruth Mbuyi'), findsNothing);
     await tap(tester, find.text('Paul Ilunga'));
+    expect(find.text('Non renseigné'), findsOneWidget);
     await tap(tester, find.text('Accepter'));
     await tap(tester, find.text('Valider'));
     expect(find.text('Aucune demande en attente.'), findsOneWidget);

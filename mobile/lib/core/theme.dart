@@ -17,6 +17,9 @@ abstract final class AppColors {
   /// Déjà sur le téléphone.
   static const kept = Color(0xFF9BD48A);
   static const error = Color(0xFFFF9C87);
+
+  /// Les pastilles : quelque chose de nouveau.
+  static const alert = Color(0xFFD9342B);
 }
 
 /// Texte courant. Figtree est une police variable : la graisse se règle sur son axe.

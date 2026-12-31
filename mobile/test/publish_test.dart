@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:authentic_sounds/core/device.dart';
 import 'package:authentic_sounds/core/widgets.dart';
+import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
@@ -11,7 +12,7 @@ import 'helpers.dart';
 
 /// Faux serveur qui reçoit les contenus et compose le chant.
 class Backend extends FakeServer {
-  Backend({this.role = 'DIRIGEANT'}) : super({}) {
+  Backend({this.role = 'DIRIGEANT', this.id = 'u1'}) : super({}) {
     routes.addAll({
       'GET works/changes/': (request) {
         final seq = 1 + received.length;
@@ -39,7 +40,13 @@ class Backend extends FakeServer {
             },
         ],
       ),
-      'GET me/': (_) => (200, member({'role': role})),
+      'GET me/': (_) => (
+        200,
+        {
+          ...member({'role': role}),
+          'id': id,
+        },
+      ),
       'POST auth/refresh/': (_) => (200, {'access': 'a', 'refresh': 'r'}),
       'GET lists/': (_) => (200, <Object>[]),
       'GET lyrics/mine/': (_) =>
@@ -105,6 +112,7 @@ class Backend extends FakeServer {
   }
 
   final String role;
+  final String id;
   final songs = [song()];
   List<Map<String, dynamic>> similar = [];
 
@@ -131,13 +139,24 @@ void main() {
     WidgetTester tester,
     Backend server, {
     FakeSound? preview,
+    Directory? disk,
   }) async {
-    final folder = temporaryFolder();
+    final folder = disk ?? temporaryFolder();
     final device = FakeDevice(Directory('${folder.path}/kept')..createSync());
     await startApp(
       tester,
       server,
-      MemoryStore({'refresh_token': 'r'}),
+      MemoryStore({
+        'refresh_token': 'r',
+        'intro_seen': '1',
+        'member': jsonEncode({
+          ...member({'role': server.role}),
+          'id': server.id,
+        }),
+      }),
+      memory: disk == null
+          ? null
+          : NativeDatabase(File('${folder.path}/app.sqlite')),
       device: device,
       preview: preview,
     );
@@ -183,6 +202,28 @@ void main() {
     await tester.enterText(find.byType(TextField).at(2), 'Dieu est bon');
     await tester.enterText(find.byType(TextField).at(3), 'Français');
     await tap(tester, find.text('Valider'));
+  }
+
+  /// Laisse passer la mise à jour de chaque minute, dans le vrai temps, jusqu'à
+  /// ce que ce soit fait.
+  Future<void> network(
+    WidgetTester tester,
+    bool Function() done, {
+    int rounds = 200,
+  }) async {
+    await tester.pump(const Duration(seconds: 61));
+    await tester.runAsync(() async {
+      for (var i = 0; i < rounds && !done(); i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+        await tester.pump(const Duration(milliseconds: 20));
+      }
+      // Ce qui s'enregistre encore finit aussi dans le vrai temps.
+      for (var i = 0; i < 5; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+        await tester.pump();
+      }
+    });
+    await tester.pump(const Duration(seconds: 1));
   }
 
   AppButton button(WidgetTester tester, String label) =>
@@ -299,20 +340,160 @@ void main() {
     await addLyrics(tester);
     await tap(tester, find.text('Continuer'));
     await tap(tester, find.text('J’ai le droit de partager ce chant'));
-    await press(tester, 'Publier', find.text('Réessayer'));
-    expect(find.textContaining('Pas de connexion'), findsWidgets);
+    // Arrivé, mais le téléphone ne le sait pas : il garde tout.
+    await press(tester, 'Publier', find.textContaining('Enregistré.'));
     expect(server.received, hasLength(1));
-    // Le second contenu est refusé : seul lui repart ensuite.
+    // Le second contenu est refusé un instant : seul lui repart ensuite.
     server.refusals.addAll([null, (500, null)]);
-    await press(tester, 'Réessayer', find.text('Envoyé'));
-    await tester.pumpAndSettle();
-    expect(find.text('Envoyé'), findsOneWidget);
-    await press(tester, 'Réessayer', find.text('Chant publié.'));
-    expect(server.received, hasLength(2));
+    await network(tester, () => server.tries.length == 3);
+    expect(find.text('1 ajout en attente d’envoi'), findsOneWidget);
+    await network(tester, () => server.received.length == 2);
     expect(
       [for (final t in server.tries) t['kind']],
       ['AUDIO', 'AUDIO', 'LYRICS', 'LYRICS'],
     );
+    await tester.pumpAndSettle();
+    expect(find.text('1 ajout en attente d’envoi'), findsNothing);
+    expect(find.text('Nzambe malamu'), findsOneWidget);
+  });
+
+  testWidgets('une panne du serveur laisse réessayer sur place', (
+    tester,
+  ) async {
+    final server = Backend()..refusals.add((500, null));
+    await open(tester, server);
+    await start(tester);
+    await name(tester);
+    await tap(tester, find.text('Continuer'));
+    await addLyrics(tester);
+    await tap(tester, find.text('Continuer'));
+    await tap(tester, find.text('J’ai le droit de partager ce chant'));
+    await press(tester, 'Publier', find.text('Réessayer'));
+    expect(server.received, isEmpty);
+    await press(tester, 'Réessayer', find.text('Chant publié.'));
+    expect(server.received, hasLength(1));
+  });
+
+  testWidgets('sans réseau, le chant est gardé puis part tout seul', (
+    tester,
+  ) async {
+    final disk = temporaryFolder();
+    var server = Backend();
+    var (device, file) = await open(tester, server, disk: disk);
+    await start(tester);
+    server.offline = true;
+    await name(tester);
+    await tap(tester, find.text('Continuer'));
+    expect(find.textContaining('Pas de connexion'), findsNothing);
+    device.chosen = [file('tous.mp3')];
+    // La liste des voix aussi se passe de réseau.
+    await addAudio(tester, voice: 'Ténor');
+    await addLyrics(tester);
+    await tap(tester, find.text('Continuer'));
+    await tap(tester, find.text('J’ai le droit de partager ce chant'));
+    await press(tester, 'Publier', find.textContaining('Enregistré.'));
+    await tester.pumpAndSettle();
+    final waiting = Directory('${disk.path}/kept/waiting/u1');
+    expect(waiting.listSync(), hasLength(1));
+    expect(File('${disk.path}/tous.mp3').existsSync(), isFalse);
+    await capture(tester, 'attente-bibliotheque');
+    await tap(tester, find.text('1 ajout en attente d’envoi'));
+    expect(find.text('Audio Ténor'), findsOneWidget);
+    await capture(tester, 'attente-page');
+
+    // Un autre compte sur le même téléphone n'en voit rien.
+    await tester.pumpWidget(const SizedBox());
+    server = Backend(id: 'u2');
+    await open(tester, server, disk: disk);
+    await tap(tester, find.text('Bibliothèque'));
+    expect(find.textContaining('en attente'), findsNothing);
+    expect(server.tries, isEmpty);
+
+    // L'application est rouverte par son auteur, et le réseau est là.
+    await tester.pumpWidget(const SizedBox());
+    server = Backend();
+    await tester.runAsync(() async {});
+    await open(tester, server, disk: disk);
+    await network(tester, () => server.received.length == 2);
+    await tester.pumpAndSettle();
+    final sent = server.received.values.toList();
+    expect((sent[0]['title'], sent[0]['voice']), ('Nzambe malamu', 'T'));
+    expect(sent[0]['body'], contains('contenu tous.mp3'));
+    expect((sent[1]['work'], sent[1]['language']), ('w9', 'Lingala'));
+    expect(waiting.listSync(), isEmpty);
+    await tap(tester, find.text('Bibliothèque'));
+    expect(find.text('Nzambe malamu'), findsOneWidget);
+    expect(find.textContaining('en attente'), findsNothing);
+  });
+
+  testWidgets('un ajout en attente qui ressemble à un chant pose la question', (
+    tester,
+  ) async {
+    final server = Backend();
+    await open(tester, server);
+    await start(tester);
+    server.offline = true;
+    // Ce titre est déjà sur le téléphone.
+    await name(tester, 'Grâce infinie');
+    await tap(tester, find.text('Continuer'));
+    expect(find.text('Compléter « Grâce infinie »'), findsOneWidget);
+    await tap(tester, find.text('C’est un autre chant'));
+    await tap(tester, find.text('Valider'));
+    await addLyrics(tester);
+    await tap(tester, find.text('Continuer'));
+    await tap(tester, find.text('J’ai le droit de partager ce chant'));
+    await press(tester, 'Publier', find.textContaining('Enregistré.'));
+    server
+      ..offline = false
+      ..refusals.add((
+        409,
+        {
+          'code': 'similar_found',
+          'detail': 'Un contenu proche existe déjà.',
+          'matches': [
+            {'work': 'w2', 'title': 'Grâce infinie (2)', 'resource': null},
+          ],
+        },
+      ));
+    await network(tester, () => server.tries.isNotEmpty);
+    expect(server.tries.single['distinct_from[0]'], 'w1');
+    await tester.pumpAndSettle();
+    // Rien ne repart tant que la personne n'a pas répondu.
+    await network(tester, () => false, rounds: 5);
+    expect(server.tries, hasLength(1));
+    await tap(tester, find.text('1 ajout à vérifier'));
+    await capture(tester, 'attente-question');
+    await tap(tester, find.text('Répondre'));
+    await tap(tester, find.text('C’est un autre chant'));
+    await tap(tester, find.text('Valider'));
+    await network(tester, () => server.received.isNotEmpty);
+    expect(server.received.values.single['similar_choice'], 'DISTINCT');
+    await tester.pumpAndSettle();
+    expect(find.text('Tout est envoyé.'), findsOneWidget);
+  });
+
+  testWidgets('un ajout en attente se retire', (tester) async {
+    final server = Backend();
+    final disk = temporaryFolder();
+    final (device, file) = await open(tester, server, disk: disk);
+    await start(tester);
+    server.offline = true;
+    await name(tester);
+    await tap(tester, find.text('Continuer'));
+    device.chosen = [file('tous.mp3')];
+    await addAudio(tester);
+    await tap(tester, find.text('Continuer'));
+    await tap(tester, find.text('J’ai le droit de partager ce chant'));
+    await press(tester, 'Publier', find.textContaining('Enregistré.'));
+    await tester.pumpAndSettle();
+    await tap(tester, find.text('1 ajout en attente d’envoi'));
+    await tap(tester, find.byTooltip('Retirer Nzambe malamu'));
+    await tap(tester, find.text('Retirer'));
+    expect(find.text('Tout est envoyé.'), findsOneWidget);
+    expect(Directory('${disk.path}/kept/waiting/u1').listSync(), isEmpty);
+    server.offline = false;
+    await network(tester, () => false, rounds: 5);
+    expect(server.tries, isEmpty);
   });
 
   testWidgets('un chant ressemblant se complète', (tester) async {
@@ -619,9 +800,7 @@ void main() {
     await name(tester);
     server.offline = true;
     await tap(tester, find.text('Continuer'));
-    expect(find.textContaining('Pas de connexion'), findsWidgets);
     server.offline = false;
-    await tap(tester, find.text('Continuer'));
     await addLyrics(tester);
     await tap(tester, find.byTooltip('Retour'));
     expect(find.text('Titre'), findsOneWidget);

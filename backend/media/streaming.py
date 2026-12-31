@@ -4,10 +4,15 @@ import re
 
 from django.core import signing
 from django.core.files.storage import default_storage
-from django.http import FileResponse, HttpResponse, StreamingHttpResponse
+from django.http import FileResponse, HttpResponse, HttpResponseRedirect, StreamingHttpResponse
+from django.utils.http import content_disposition_header
 
 CHUNK = 64 * 1024
 KEY_LIFE = 60 * 60
+# En ligne, un gros fichier part directement de R2, par une adresse qui expire. Le lecteur audio
+# la réutilise pour avancer dans le chant : elle dure autant que la clé d'écoute.
+DIRECT = 512 * 1024
+LINK_LIFE = 5 * 60
 
 
 def listening_key(resource_id):
@@ -30,6 +35,15 @@ def _read(file, remaining):
 
 
 def serve(request, media, filename, download=False):
+    if media.size > DIRECT and (
+        link := default_storage.link(
+            media.storage_key,
+            mime=media.mime,
+            disposition=content_disposition_header(download, filename),
+            seconds=KEY_LIFE if media.mime.startswith("audio/") else LINK_LIFE,
+        )
+    ):
+        return HttpResponseRedirect(link, headers={"Cache-Control": "no-store"})
     etag = f'"{media.sha256}"'
     match = re.fullmatch(r"bytes=(\d{0,18})-(\d{0,18})", request.headers.get("Range", ""))
     condition = request.headers.get("If-Range")

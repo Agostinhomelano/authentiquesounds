@@ -235,6 +235,9 @@ class Resource(SyncedModel):
     language = models.CharField("langue", max_length=30, blank=True)
     translation = models.TextField("traduction", max_length=20_000, blank=True)
     translation_language = models.CharField("langue de la traduction", max_length=30, blank=True)
+    # Pour un audio : quand chaque ligne des paroles est chantée. Vide, ou
+    # {"lines": nombre de lignes, "at": [[millisecondes, numéro de ligne], …]}.
+    cues = models.JSONField("paroles calées", default=dict, blank=True)
     sync_group_id = models.UUIDField("groupe de pistes synchronisées", null=True, blank=True)
     status = models.CharField(
         "statut", max_length=10, choices=Status, default=Status.PROCESSING, db_index=True

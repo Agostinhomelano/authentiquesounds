@@ -103,14 +103,43 @@ def test_request_reaches_the_right_leaders(leader, asked, as_user, make_user, ch
         [row] = as_user(user).get(LIST).data["results"]
         assert row["name"] == "Esther Kabongo" and row["message"] == "Je dirige les répétitions"
         assert "email" not in row and "phone" not in row
+        person = as_user(user).get(f"{LIST}{request.pk}/").data["user"]
+        assert (person["email"], person["phone"]) == (request.user.email, request.user.phone)
+        assert person["community"]["field"] == "Kinshasa" and person["created_at"]
+        assert "role" not in person and "password" not in person
     for user in refused:
+        assert as_user(user).get(f"{LIST}{request.pk}/").status_code == 404
         assert seen(as_user(user)) == []
         assert answer(as_user(user), request) == 404
         assert answer(as_user(user), request, "refuse") == 404
     choriste = as_user(make_user("c@exemple.cd"))
     assert choriste.get(LIST).status_code == 403 and answer(choriste, request) == 403
+    assert choriste.get(f"{LIST}{request.pk}/").status_code == 403
+    assert as_user(request.user).get(f"{LIST}{request.pk}/").status_code == 403
     assert answer(as_user(request.user), request) == 403
     assert request.user.role == "CHORISTE"
+
+
+def test_full_sheet_closes_with_the_answer(leader, asked, as_user):
+    first, client = asked(), as_user(leader("d@exemple.cd"))
+    assert client.get(f"{LIST}{first.pk}/").data["past"] == []
+    assert answer(client, first, "refuse", reason="Pas encore") == 204
+    assert client.get(f"{LIST}{first.pk}/").status_code == 404
+    again = services.leaders.ask(first.user)
+    [past] = client.get(f"{LIST}{again.pk}/").data["past"]
+    assert (past["status"], past["reason"]) == ("REFUSED", "Pas encore")
+
+
+def test_abandoned_request_disappears(leader, asked, as_user):
+    request, client = asked(), as_user(leader("d@exemple.cd"))
+    assert as_user(request.user).delete(MINE).status_code == 204
+    assert seen(client) == [] and answer(client, request) == 400
+    assert client.get(f"{LIST}{request.pk}/").status_code == 404
+    request.refresh_from_db()
+    assert (request.status, request.message) == ("CANCELLED", "")
+    # Une nouvelle demande ne parle pas de celle qu'on a abandonnée.
+    again = services.leaders.ask(request.user)
+    assert client.get(f"{LIST}{again.pk}/").data["past"] == []
 
 
 def test_accept_gives_the_role_once(leader, asked, as_user, church):

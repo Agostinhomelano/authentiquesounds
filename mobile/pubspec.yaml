@@ -1,7 +1,7 @@
 name: authentic_sounds
 description: "Les chants de l'Église Nouvelle Apostolat Authentique."
 publish_to: 'none'
-version: 0.7.4+12
+version: 0.7.9+17
 
 environment:
   sdk: ^3.14.4
@@ -21,6 +21,7 @@ dependencies:
   just_audio: ^0.10.6
   material_ui: ^1.1.0
   path_provider: ^2.1.7
+  web: ^1.1.1
 
 dev_dependencies:
   flutter_test:

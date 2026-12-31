@@ -82,12 +82,16 @@ class IntroPage extends ConsumerWidget {
     return Scaffold(
       body: Stack(
         children: [
-          SvgPicture.asset(
-            'assets/art/violon.svg',
-            width: double.infinity,
+          Positioned(
+            top: 0,
+            left: 0,
+            right: 0,
             height: height * .48,
-            fit: BoxFit.cover,
-            excludeFromSemantics: true,
+            child: SvgPicture.asset(
+              'assets/art/violon.svg',
+              fit: BoxFit.cover,
+              excludeFromSemantics: true,
+            ),
           ),
           // Un peu plus haut que l'image, pour couvrir aussi son bord.
           Container(
@@ -128,7 +132,7 @@ class IntroPage extends ConsumerWidget {
                           const SizedBox(height: 12),
                           Text(
                             'Soprano, alto, ténor ou basse : les chants de '
-                            'l’Église, réunis dans ton téléphone.',
+                            'l’Église, réunis au même endroit.',
                             style: body(16, 400, AppColors.textSoft),
                           ),
                           const SizedBox(height: 28),

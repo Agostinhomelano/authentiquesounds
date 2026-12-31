@@ -12,6 +12,7 @@ import '../../core/widgets.dart';
 import '../auth/session.dart';
 import 'lyrics_editor.dart';
 import 'models.dart';
+import 'outbox.dart';
 import 'repository.dart';
 
 /// Des paroles corrigées ou ajoutées par le membre, pour lui seul.
@@ -186,8 +187,8 @@ class MyLyricsController extends AsyncNotifier<MyLyrics> {
   (String, String) _sending = ('', '');
 
   /// Corrige pour tout le monde, ou publie les paroles d'un chant qui n'en a
-  /// pas. Demande le réseau, et le droit côté serveur.
-  Future<void> saveForAll(
+  /// pas. Faux : sans réseau, les nouvelles paroles attendent sur le téléphone.
+  Future<bool> saveForAll(
     Work work,
     String version,
     Resource? lyrics,
@@ -203,21 +204,32 @@ class MyLyricsController extends AsyncNotifier<MyLyrics> {
     } else {
       final content = jsonEncode([version, text, translation]);
       if (_sending.$1 != content) _sending = (content, newKey());
-      await _api.uploadFiles(
-        'contributions/',
-        const [],
-        method: 'POST',
-        headers: {'Idempotency-Key': _sending.$2},
-        fields: {
-          'kind': 'LYRICS',
-          'work': work.id,
-          'version': version,
-          'text': text,
-          'translation': translation,
-          // Le chant est déjà choisi : rien à demander sur les ressemblances.
-          'similar_choice': 'DISTINCT',
-        },
+      final song = WaitingSong(
+        id: newKey(),
+        title: work.title,
+        work: work.id,
+        places: [(id: version, label: null)],
+        items: [
+          WaitingItem(
+            key: _sending.$2,
+            name: 'Paroles',
+            fields: {
+              'kind': 'LYRICS',
+              'text': text,
+              'translation': translation,
+            },
+            // Le chant est déjà choisi : rien à demander sur les ressemblances.
+            sure: true,
+          ),
+        ],
       );
+      try {
+        await sendItem(_api, song, song.items.single);
+      } on ApiException catch (refused) {
+        if (!refused.isOffline) rethrow;
+        await ref.read(outboxProvider.notifier).keep(song);
+        return false;
+      }
     }
     // Sa copie cacherait le nouveau texte.
     if ((await future).of(version) != null) await remove(version);
@@ -226,6 +238,7 @@ class MyLyricsController extends AsyncNotifier<MyLyrics> {
     } on ApiException {
       // Enregistré : le texte se mettra à jour plus tard.
     }
+    return true;
   }
 }
 
@@ -254,9 +267,21 @@ void addLyrics(
       if (member.canPublish)
         (
           label: 'Enregistrer pour tous',
-          done: 'Paroles ajoutées pour tous.',
-          save: (text, translation) =>
-              mine.saveForAll(work, version.id, null, text, translation),
+          done: null,
+          save: (text, translation) async {
+            final sent = await mine.saveForAll(
+              work,
+              version.id,
+              null,
+              text,
+              translation,
+            );
+            if (!context.mounted) return;
+            showMessage(
+              context,
+              sent ? 'Paroles ajoutées pour tous.' : keptMessage,
+            );
+          },
         ),
       (
         label: member.canPublish ? 'Enregistrer pour moi' : 'Enregistrer',

@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../app.dart';
 import '../../core/theme.dart';
+import '../../core/wide.dart';
 import '../../core/widgets.dart';
 import '../admin/todo.dart';
 import '../auth/session.dart';
@@ -12,6 +13,8 @@ import '../people/leader_requests.dart';
 import '../profile/more_menu.dart';
 import '../update/update_panel.dart';
 import 'repository.dart';
+import 'suggestions.dart';
+import 'waiting_page.dart';
 import 'work_widgets.dart';
 
 const _recent = (
@@ -31,19 +34,22 @@ class HomePage extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final Session(:member, :expired, :notice) = ref.watch(sessionProvider);
     return AppPage(
+      broad: true,
       wood: 300,
       onRefresh: () => refreshSongs(context, ref),
       children: [
         const SizedBox(height: 8),
-        Row(
-          children: [
-            const AppLogo(44),
-            const SizedBox(width: 12),
-            Expanded(child: Text('Authentic Sounds', style: title(22))),
-            const MoreMenu(),
-          ],
-        ),
-        const SizedBox(height: 18),
+        if (!WideScreen.of(context)) ...[
+          Row(
+            children: [
+              const AppLogo(44),
+              const SizedBox(width: 12),
+              Expanded(child: Text('Authentic Sounds', style: title(22))),
+              const MoreMenu(),
+            ],
+          ),
+          const SizedBox(height: 18),
+        ],
         Text(
           member == null ? 'Bienvenue' : 'Bonjour ${member.firstName}',
           style: body(15, 500, AppColors.textOnWood),
@@ -67,32 +73,35 @@ class HomePage extends ConsumerWidget {
           ),
         ],
         const SizedBox(height: 20),
-        Semantics(
-          button: true,
-          child: Material(
-            color: AppColors.ebony,
-            borderRadius: BorderRadius.circular(14),
-            child: InkWell(
+        Snug(
+          width: 720,
+          Semantics(
+            button: true,
+            child: Material(
+              color: AppColors.ebony,
               borderRadius: BorderRadius.circular(14),
-              onTap: () => context.go('/search'),
-              child: Container(
-                constraints: const BoxConstraints(minHeight: 50),
-                padding: const EdgeInsets.symmetric(horizontal: 15),
-                child: Row(
-                  children: [
-                    const AppIcon(
-                      'search',
-                      size: 20,
-                      color: AppColors.textSoft,
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Text(
-                        'Titre, auteur, paroles…',
-                        style: body(15.5, 400, AppColors.textSoft),
+              child: InkWell(
+                borderRadius: BorderRadius.circular(14),
+                onTap: () => context.go('/search'),
+                child: Container(
+                  constraints: const BoxConstraints(minHeight: 50),
+                  padding: const EdgeInsets.symmetric(horizontal: 15),
+                  child: Row(
+                    children: [
+                      const AppIcon(
+                        'search',
+                        size: 20,
+                        color: AppColors.textSoft,
                       ),
-                    ),
-                  ],
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          'Titre, auteur, paroles…',
+                          style: body(15.5, 400, AppColors.textSoft),
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -103,6 +112,7 @@ class HomePage extends ConsumerWidget {
         const RequestsNotice(),
         const TodoNotice(),
         const HomeLists(),
+        const ForYou(),
         if (member == null) ...[
           Panel(
             child: Column(
@@ -115,23 +125,26 @@ class HomePage extends ConsumerWidget {
                   style: body(14, 400, AppColors.textSoft),
                 ),
                 const SizedBox(height: 14),
-                Row(
-                  spacing: 9,
-                  children: [
-                    Expanded(
-                      child: AppButton(
-                        'Créer un compte',
-                        onPressed: () => openPage(context, '/signup'),
+                Snug(
+                  width: 480,
+                  Row(
+                    spacing: 9,
+                    children: [
+                      Expanded(
+                        child: AppButton(
+                          'Créer un compte',
+                          onPressed: () => openPage(context, '/signup'),
+                        ),
                       ),
-                    ),
-                    Expanded(
-                      child: AppButton(
-                        'Se connecter',
-                        secondary: true,
-                        onPressed: () => openPage(context, '/login'),
+                      Expanded(
+                        child: AppButton(
+                          'Se connecter',
+                          secondary: true,
+                          onPressed: () => openPage(context, '/login'),
+                        ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
               ],
             ),
@@ -183,6 +196,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
     return LoadMoreOnScroll(
       query,
       child: AppPage(
+        broad: true,
         onRefresh: () =>
             lists ? refreshLists(context, ref) : refreshSongs(context, ref),
         children: [
@@ -227,6 +241,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
               ),
           ]),
           const SizedBox(height: 18),
+          if (publisher) const WaitingLine(),
           if (lists)
             ListsView(events: _choice == _events)
           else

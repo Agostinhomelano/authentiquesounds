@@ -22,6 +22,7 @@ import 'files.dart';
 import 'lyrics_editor.dart';
 import 'manage.dart';
 import 'models.dart';
+import 'outbox.dart';
 import 'repository.dart';
 import 'work_widgets.dart';
 
@@ -199,22 +200,23 @@ class _PublishPageState extends ConsumerState<PublishPage> with FormSending {
     }
     List<Map<String, dynamic>>? found;
     await submit(() async {
-      final answer = await ref.read(apiProvider).get('contributions/similar/', {
-        'title': name,
-      });
-      found = (answer as List).cast();
+      try {
+        final answer = await ref.read(apiProvider).get(
+          'contributions/similar/',
+          {'title': name},
+        );
+        found = (answer as List).cast();
+      } on ApiException catch (refused) {
+        if (!refused.isOffline) rethrow;
+        // Django reposera la question à l'envoi, avec tous les chants.
+        found = await ref.read(libraryProvider).similar(name);
+      }
     });
     final songs = found;
     if (songs == null || !mounted) return;
-    _Answer? answer = (work: null, unsure: false);
+    SimilarAnswer? answer = (work: null, unsure: false);
     if (songs.isNotEmpty) {
-      answer = await showModalBottomSheet<_Answer>(
-        context: context,
-        backgroundColor: AppColors.surface,
-        isScrollControlled: true,
-        showDragHandle: true,
-        builder: (_) => _SimilarSheet(songs),
-      );
+      answer = await askSimilar(context, songs);
       if (answer == null || !mounted) return;
     }
     _work = answer.work;
@@ -501,62 +503,91 @@ class _PublishPageState extends ConsumerState<PublishPage> with FormSending {
 
   // Vérifier et publier
 
+  /// Ce qui reste à envoyer, tel que Django l'attend.
+  WaitingSong _draft(List<_Item> items, {bool sure = false}) => WaitingSong(
+    id: newKey(),
+    title: _name,
+    work: _work,
+    unsure: _unsure,
+    sheet: {
+      'title': _title.text.trim(),
+      'author': _author.text.trim(),
+      'composer': _composer.text.trim(),
+      'category': ?_category?.id,
+      for (final (index, song) in _others.indexed)
+        'distinct_from[$index]': song,
+    },
+    places: [for (final e in _editions) (id: e.id, label: e.label)],
+    items: [
+      for (final item in items)
+        WaitingItem(
+          key: item.key,
+          name: item.name,
+          place: _editions.indexOf(item.edition),
+          files: item.files,
+          sure: sure,
+          fields: {
+            'kind': item.kind,
+            if (item.lyrics case final lyrics?) ...{
+              'text': lyrics.text,
+              'language': lyrics.language,
+              'translation': lyrics.translation,
+              'translation_language': lyrics.translationLanguage,
+            } else if (item.voice.code != 'FULL')
+              'voice': item.voice.code,
+          },
+        ),
+    ],
+  );
+
   Future<void> _send(_Item item, {bool sure = false}) async {
-    final lyrics = item.lyrics;
-    final answer =
-        await ref
-                .read(apiProvider)
-                .uploadFiles(
-                  'contributions/',
-                  item.files,
-                  method: 'POST',
-                  headers: {'Idempotency-Key': item.key},
-                  fields: {
-                    'kind': item.kind,
-                    'rights': 'true',
-                    if (_unsure)
-                      'similar_choice': 'UNSURE'
-                    else if (sure)
-                      'similar_choice': 'DISTINCT',
-                    if (item.edition.id case final version?)
-                      'version': version
-                    else
-                      'version_label': ?item.edition.label,
-                    if (_work case final work?) ...{
-                      'work': work,
-                    } else ...{
-                      'title': _title.text.trim(),
-                      'author': _author.text.trim(),
-                      'composer': _composer.text.trim(),
-                      'category': ?_category?.id,
-                      for (final (index, song) in _others.indexed)
-                        'distinct_from[$index]': song,
-                    },
-                    if (lyrics != null) ...{
-                      'text': lyrics.text,
-                      'language': lyrics.language,
-                      'translation': lyrics.translation,
-                      'translation_language': lyrics.translationLanguage,
-                    } else if (item.voice.code != 'FULL')
-                      'voice': item.voice.code,
-                  },
-                  onSent: (part) {
-                    if (mounted) setState(() => _sent = part);
-                  },
-                )
-            as Map<String, dynamic>;
-    _work = answer['work'] as String;
-    item.edition.id = (answer['resource'] as Map)['version'] as String;
+    final draft = _draft([item], sure: sure);
+    final sent = await sendItem(
+      ref.read(apiProvider),
+      draft,
+      draft.items.single,
+      onSent: (part) {
+        if (mounted) setState(() => _sent = part);
+      },
+    );
+    _work = sent.work;
+    item.edition.id = sent.places[draft.items.single.place].id;
     item.done = true;
+  }
+
+  List<_Item> get _left => [
+    for (final edition in _editions)
+      ..._items.where((item) => !item.done && item.edition == edition),
+  ];
+
+  /// Un gros fichier attendrait longtemps un serveur absent : on l'appelle
+  /// d'abord.
+  Future<void> _checkNetwork(CatalogueController catalogue) async {
+    if (ref.read(networkProvider).value == Network.none) {
+      throw ApiException.offline;
+    }
+    if (_left.every((item) => item.files.isEmpty)) return;
+    try {
+      await catalogue.refresh();
+    } on ApiException catch (refused) {
+      if (refused.isOffline) rethrow;
+    }
+  }
+
+  /// Sans réseau, tout reste sur le téléphone et partira plus tard.
+  Future<void> _keep() async {
+    await ref.read(outboxProvider.notifier).keep(_draft(_left));
+    if (!mounted) return;
+    showMessage(context, keptMessage);
+    goBack(context, widget.work == null ? '/library' : '/song/$_work');
   }
 
   void _publish() => submit(() async {
     final catalogue = ref.read(catalogueProvider.notifier);
     try {
-      for (final item in [
-        for (final edition in _editions)
-          ..._items.where((item) => !item.done && item.edition == edition),
-      ]) {
+      await _checkNetwork(catalogue);
+      if (!mounted) return;
+      for (final item in _left) {
         setState(() {
           _sending = item;
           _sent = 0;
@@ -572,6 +603,7 @@ class _PublishPageState extends ConsumerState<PublishPage> with FormSending {
         if (!mounted) return;
       }
     } on ApiException catch (refused) {
+      if (mounted && refused.isOffline) return await _keep();
       const sheet = {'title', 'author', 'composer', 'category'};
       if (mounted && _work == null && refused.fields.keys.any(sheet.contains)) {
         _show(0);
@@ -796,11 +828,20 @@ class _ItemLine extends StatelessWidget {
   );
 }
 
-/// « Ce chant existe déjà ? » Rend le chant à compléter, ou rien si c'en est
-/// un autre.
 /// Le chant à compléter, ou rien pour un nouveau ; `unsure` : quelqu'un d'autre
 /// décidera.
-typedef _Answer = ({String? work, bool unsure});
+typedef SimilarAnswer = ({String? work, bool unsure});
+
+Future<SimilarAnswer?> askSimilar(
+  BuildContext context,
+  List<Map<String, dynamic>> songs,
+) => showModalBottomSheet<SimilarAnswer>(
+  context: context,
+  backgroundColor: AppColors.surface,
+  isScrollControlled: true,
+  showDragHandle: true,
+  builder: (_) => _SimilarSheet(songs),
+);
 
 class _SimilarSheet extends ConsumerStatefulWidget {
   const _SimilarSheet(this.songs);
@@ -812,9 +853,9 @@ class _SimilarSheet extends ConsumerStatefulWidget {
 }
 
 class _SimilarSheetState extends ConsumerState<_SimilarSheet> {
-  _Answer? _choice;
+  SimilarAnswer? _choice;
 
-  Widget _row(String text, String? details, _Answer choice) => ChoiceRow(
+  Widget _row(String text, String? details, SimilarAnswer choice) => ChoiceRow(
     text,
     details,
     _choice == choice,

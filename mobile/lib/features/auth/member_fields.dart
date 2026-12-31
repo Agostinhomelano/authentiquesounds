@@ -24,6 +24,31 @@ final choicesProvider = FutureProvider.autoDispose.family<List<Choice>, String>(
   },
 );
 
+const voiceNames = {
+  'S': 'Soprano',
+  'A': 'Alto',
+  'T': 'Ténor',
+  'B': 'Basse',
+  'X': 'Je ne sais pas',
+};
+
+class VoiceChoices extends StatelessWidget {
+  const VoiceChoices(this.chosen, this.onChoose, {super.key});
+
+  final String chosen;
+  final ValueChanged<String> onChoose;
+
+  @override
+  Widget build(BuildContext context) => Wrap(
+    spacing: 8,
+    runSpacing: 8,
+    children: [
+      for (final MapEntry(key: code, value: name) in voiceNames.entries)
+        ChoiceButton(name, chosen == code, () => onChoose(code)),
+    ],
+  );
+}
+
 /// Champs communs à l'inscription et à la modification du compte.
 mixin MemberFields<T extends ConsumerStatefulWidget> on FormSending<T> {
   static const _gap = SizedBox(height: 14);
@@ -41,6 +66,7 @@ mixin MemberFields<T extends ConsumerStatefulWidget> on FormSending<T> {
       name: TextEditingController(),
   };
   String? sex;
+  String voice = '';
   Choice? ministry;
   Choice? field;
   Choice? district;
@@ -167,6 +193,28 @@ mixin MemberFields<T extends ConsumerStatefulWidget> on FormSending<T> {
       ),
     ],
   ];
+
+  /// Sert à proposer des chants. Le membre peut changer quand il veut.
+  Widget voiceField() => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      Text('Ma voix', style: body(13, 600, AppColors.textSoft)),
+      const SizedBox(height: 6),
+      VoiceChoices(voice, (code) => setState(() => voice = code)),
+      Padding(
+        padding: const EdgeInsets.only(top: 6),
+        child: fieldError('voice') == null
+            ? Text(
+                'Pour te proposer des chants selon ta voix.',
+                style: body(12.5, 400, AppColors.textSoft),
+              )
+            : Text(
+                fieldError('voice')!,
+                style: body(12.5, 500, AppColors.error),
+              ),
+      ),
+    ],
+  );
 
   /// Certains districts n'ont que des communautés : rien à demander alors.
   bool get _withoutFlock =>

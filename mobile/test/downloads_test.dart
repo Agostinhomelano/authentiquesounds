@@ -40,16 +40,25 @@ class FileServer {
   int? status;
   String role = 'DIRIGEANT';
 
+  /// Range les fichiers à une autre adresse, comme en ligne.
+  bool away = false;
+
   late final HttpServer _server;
+  late final HttpServer _bucket;
   late final int _port;
 
   Future<void> start() async {
     _server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     _port = _server.port;
     _server.listen((request) => _answer(request).catchError((_) {}));
+    _bucket = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    _bucket.listen((request) => _give(request).catchError((_) {}));
   }
 
-  Future<void> stop() => _server.close(force: true);
+  Future<void> stop() async {
+    await _server.close(force: true);
+    await _bucket.close(force: true);
+  }
 
   Uri here(Uri url) =>
       url.replace(scheme: 'http', host: '127.0.0.1', port: _port);
@@ -72,8 +81,7 @@ class FileServer {
       return json(changes(works, seq: seq, removed: removed));
     }
     final id = path.split('/')[1];
-    final range = request.headers.value('range');
-    ranges.add(range);
+    if (!away) ranges.add(request.headers.value('range'));
     if (request.headers.value('authorization') != 'Bearer a') {
       response.statusCode = 401;
       return response.close();
@@ -82,12 +90,38 @@ class FileServer {
       response.statusCode = status ?? 404;
       return response.close();
     }
+    if (away) {
+      response
+        ..statusCode = 302
+        ..headers.set(
+          'Location',
+          'http://127.0.0.1:${_bucket.port}/api/v1/x/$id',
+        );
+      return response.close();
+    }
+    return _give(request);
+  }
+
+  Future<void> _give(HttpRequest request) async {
+    final id = request.uri.path.replaceFirst('/api/v1/', '').split('/')[1];
+    final range = request.headers.value('range');
+    final response = request.response;
+    if (away) {
+      ranges.add(range);
+      // La session ne part jamais ailleurs que chez Django.
+      if (request.headers.value('authorization') != null) {
+        response.statusCode = 400;
+        return response.close();
+      }
+    }
     if (portal) {
       response.write('<html>Bienvenue sur le Wi-Fi</html>');
       return response.close();
     }
     final body = files[id]!;
-    response.headers.set('ETag', '"${sha256.convert(body)}"');
+    final proof = '${sha256.convert(body)}';
+    response.headers.set('ETag', away ? '"autre"' : '"$proof"');
+    if (away) response.headers.set('x-amz-meta-sha256', proof);
     var from = 0;
     if (range != null && !ignoreRange) {
       from = int.parse(RegExp(r'bytes=(\d+)-').firstMatch(range)![1]!);
@@ -268,6 +302,16 @@ void main() {
     await done('a');
     expect(server.ranges.first, null);
     expect(server.ranges.last, 'bytes=120000-');
+    expect(downloads.files('a')!.single.readAsBytesSync(), bytes);
+  });
+
+  test('rangé en ligne : même reprise, sans y envoyer la session', () async {
+    server
+      ..away = true
+      ..cutAfter = 80000;
+    await add(['a']);
+    await done('a');
+    expect(server.ranges, [null, 'bytes=80000-']);
     expect(downloads.files('a')!.single.readAsBytesSync(), bytes);
   });
 

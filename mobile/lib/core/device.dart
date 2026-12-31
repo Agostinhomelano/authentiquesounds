@@ -6,7 +6,13 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path_provider/path_provider.dart';
 
+import 'browser_native.dart' if (dart.library.js_interop) 'browser_web.dart';
+
 enum Network { wifi, mobile, none }
+
+/// Pour les textes : dans un navigateur, l'appareil est parfois un ordinateur.
+const onThisDevice = kIsWeb ? 'sur cet appareil' : 'sur le téléphone';
+const ofThisDevice = kIsWeb ? 'de cet appareil' : 'du téléphone';
 
 /// Un fichier choisi, copié dans le dossier temporaire de l'application.
 typedef PickedFile = ({String path, String name, int size});
@@ -55,18 +61,23 @@ class Device {
   static const _app = MethodChannel('authentic_sounds/app');
   static const _network = EventChannel('authentic_sounds/network');
 
-  /// Dans Chrome, il n'y a pas de fichiers : rien ne se télécharge.
+  /// Un navigateur n'ouvre pas les dossiers de l'appareil : ni partitions, ni
+  /// ajouts, ni rappels.
   bool get canStore => !kIsWeb;
+
+  /// Les chants, eux, se gardent partout pour écouter sans Internet.
+  bool get canKeep => canStore || kIsWeb;
 
   /// Le réseau actuel tout de suite, puis chaque changement.
   Stream<Network> get network => kIsWeb
-      ? Stream.value(Network.wifi)
+      ? browserNetwork()
       : _network.receiveBroadcastStream().map(
           (name) => Network.values.byName(name as String),
         );
 
   /// Octets libres sur le téléphone.
-  Future<int> freeSpace() async => (await _space.invokeMethod<int>('free'))!;
+  Future<int> freeSpace() async =>
+      kIsWeb ? await browserSpace() : (await _space.invokeMethod<int>('free'))!;
 
   /// Nombre de pages d'un PDF, lu par Android lui-même.
   Future<int> pdfPages(String path) async =>
@@ -169,6 +180,11 @@ class Device {
   Future<Directory> updates() async =>
       Directory('${(await getTemporaryDirectory()).path}/updates')
           .create(recursive: true);
+
+  /// Où les ajouts d'un membre attendent le réseau. Dossier privé, lui aussi.
+  Future<Directory> waiting(String member) async => Directory(
+    '${(await getApplicationSupportDirectory()).path}/waiting/$member',
+  ).create(recursive: true);
 
   /// Dossier privé : les chants gardés n'apparaissent pas dans les autres
   /// applications.

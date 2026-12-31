@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../app.dart';
 import '../../core/theme.dart';
+import '../../core/wide.dart';
 import '../../core/widgets.dart';
 import '../auth/session.dart';
 
@@ -54,13 +55,15 @@ class TabHeader extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Row(
     children: [
-      const AppLogo(36),
-      const SizedBox(width: 11),
+      if (!WideScreen.of(context)) ...[
+        const AppLogo(36),
+        const SizedBox(width: 11),
+      ],
       Expanded(
         child: Semantics(header: true, child: Text(text, style: title(26))),
       ),
       ?action,
-      const MoreMenu(),
+      if (!WideScreen.of(context)) const MoreMenu(),
     ],
   );
 }

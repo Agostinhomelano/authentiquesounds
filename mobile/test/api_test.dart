@@ -1,5 +1,7 @@
 import 'package:authentic_sounds/core/api.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 
 import 'helpers.dart';
 
@@ -46,6 +48,36 @@ void main() {
       expect(server.paths, ['GET me/', 'POST auth/refresh/', 'GET me/']);
     },
   );
+
+  test('le serveur se retrouve d’un réseau à l’autre', () async {
+    const home = '10.0.0.1', church = '192.168.1.2';
+    var here = home;
+    final seen = <String>[];
+    final client = MockClient((request) async {
+      if (!request.url.path.endsWith('app/latest/')) seen.add(request.url.host);
+      if (request.url.host != here) throw http.ClientException('injoignable');
+      return http.Response('{}', 200);
+    });
+    final api = ApiClient(
+      client,
+      MemoryStore(),
+      addresses: ['https://$home:8090', 'https://$church:8090'],
+    );
+    await api.getPublic('works/');
+    await api.getPublic('works/');
+    // L'appel qui échoue fait chercher l'autre adresse pour le suivant.
+    here = church;
+    await expectLater(api.getPublic('works/'), throwsA(ApiException.offline));
+    await api.getPublic('works/');
+    expect(seen, [home, home, home, church]);
+    expect(await api.address(), 'https://$church:8090');
+    here = '';
+    api.forgetAddress();
+    await expectLater(api.getPublic('works/'), throwsA(ApiException.offline));
+    here = home;
+    await api.getPublic('works/');
+    expect(seen.last, home);
+  });
 
   test('une session refusée est oubliée et signalée', () async {
     final server = rotating(refreshReply: (401, {'detail': 'Fermée.'}));

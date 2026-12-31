@@ -59,6 +59,10 @@ TEMPLATES = [
 ]
 
 DATABASES = {"default": env.db("DATABASE_URL", default=f"sqlite:///{BASE_DIR / 'db.sqlite3'}")}
+if not DEBUG:
+    # La base est dans un autre centre : garder la liaison ouverte évite de la refaire à chaque
+    # demande. Elle est vérifiée avant de resservir.
+    DATABASES["default"] |= {"CONN_MAX_AGE": 60, "CONN_HEALTH_CHECKS": True}
 
 LANGUAGE_CODE = "fr"
 TIME_ZONE = "Africa/Kinshasa"
@@ -69,6 +73,23 @@ STATIC_ROOT = BASE_DIR / "staticfiles"
 
 # Fichiers musicaux. Aucune adresse directe : Django vérifie les droits avant chaque envoi.
 MEDIA_ROOT = env("MEDIA_ROOT", default=str(BASE_DIR / "storage"))
+STORAGES = {
+    "default": {"BACKEND": "media.storages.LocalStorage"},
+    "staticfiles": {"BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage"},
+}
+if R2_BUCKET := env("R2_BUCKET", default=""):
+    STORAGES["default"] = {
+        "BACKEND": "media.storages.R2Storage",
+        "OPTIONS": {
+            "account": env("R2_ACCOUNT_ID"),
+            "bucket": R2_BUCKET,
+            "access_key": env("R2_ACCESS_KEY_ID"),
+            "secret_key": env("R2_SECRET_ACCESS_KEY"),
+        },
+    }
+
+# Site et application web (dossier fabriqué par mobile/tool/build_web.py). Vide : API seule.
+SITE_ROOT = env("SITE_ROOT", default="")
 
 # Comptes
 AUTH_USER_MODEL = "accounts.User"

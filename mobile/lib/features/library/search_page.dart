@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/theme.dart';
+import '../../core/wide.dart';
 import '../../core/widgets.dart';
 import '../auth/session.dart';
 import '../profile/more_menu.dart';
@@ -54,11 +55,15 @@ class _SearchPageState extends ConsumerState<SearchPage> {
     return LoadMoreOnScroll(
       query,
       child: AppPage(
+        broad: true,
         children: [
           const SizedBox(height: 20),
           const TabHeader('Recherche'),
           const SizedBox(height: 16),
-          SearchField((search) => setState(() => _search = search)),
+          Snug(
+            SearchField((search) => setState(() => _search = search)),
+            width: 720,
+          ),
           const SizedBox(height: 20),
           _filter('Ressource', [
             for (final (code, label) in [

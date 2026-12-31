@@ -9,6 +9,7 @@ import 'package:http/http.dart' as http;
 import '../../core/api.dart';
 import '../../core/device.dart';
 import '../../core/fetch.dart';
+import '../../core/storage/shelf.dart';
 
 /// Une version publiée sur le serveur.
 class Release {
@@ -138,7 +139,7 @@ class UpdateController extends Notifier<AppUpdate> {
         url: release.url,
         size: release.size,
         sha256: release.sha256,
-        part: part,
+        part: FileArriving(part),
         // L'installation a besoin de place, elle aussi.
         room: () async => await device.freeSpace() - 2 * release.size,
         job: job,

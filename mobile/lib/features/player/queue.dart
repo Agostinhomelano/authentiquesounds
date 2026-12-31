@@ -11,6 +11,7 @@ import '../lists/list_sheets.dart';
 import '../lists/lists.dart';
 import '../lists/lists_pages.dart';
 import 'player.dart';
+import 'player_page.dart';
 
 /// Choisit ce chant pour la suite. Sans rien dans le lecteur, il démarre.
 void listenLater(
@@ -126,7 +127,9 @@ class _QueuePageState extends ConsumerState<QueuePage> {
             onTap: () => openPage(context, '/player'),
             trailing: const SizedBox.shrink(),
           ),
-          const SizedBox(height: 18),
+          const SizedBox(height: 8),
+          OrderChoice(player),
+          const SizedBox(height: 12),
           Text('À suivre', style: body(18, 700)),
           const SizedBox(height: 6),
           if (next.isEmpty)

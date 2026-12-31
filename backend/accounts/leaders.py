@@ -56,6 +56,7 @@ def ask(user, message=""):
 def cancel(user):
     User.objects.select_for_update().get(pk=user.pk)
     for waiting in user.leader_requests.filter(status=Status.PENDING):
+        waiting.message = ""  # abandonnée : ce que la personne avait écrit ne sert plus
         close(waiting, Status.CANCELLED, user)
 
 

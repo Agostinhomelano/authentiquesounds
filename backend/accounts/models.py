@@ -34,6 +34,16 @@ class Sex(models.TextChoices):
     M = "M", "Homme"
 
 
+class Voice(models.TextChoices):
+    """Les quatre voix de base, comme dans la bibliothèque."""
+
+    S = "S", "Soprano"
+    A = "A", "Alto"
+    T = "T", "Ténor"
+    B = "B", "Basse"
+    UNKNOWN = "X", "Ne sait pas encore"
+
+
 def normalize_phone(value: str) -> str:
     """« 0810 555 014 » et « +243 810 555 014 » deviennent « +243810555014 »."""
     value = "".join(c for c in value if c not in " .-()")
@@ -89,6 +99,14 @@ class User(AbstractBaseUser, SyncedModel):
         blank=True,
         verbose_name="ministère",
         help_text="Vide : aucun ministère. Toujours vide pour une femme.",
+    )
+    voice = models.CharField(
+        "voix",
+        max_length=1,
+        choices=Voice,
+        blank=True,
+        default="",
+        help_text="Sert à proposer des chants. Vide : jamais demandée.",
     )
     role = models.CharField("rôle", max_length=10, choices=Role, default=Role.CHORISTE)
     level = models.CharField(

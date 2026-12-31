@@ -2,6 +2,7 @@
 
     python tool/share.py 10.176.12.116
 
+L'adresse donne le nom du certificat ; le PC répond sur tous ses réseaux.
 Tout passe chiffré sur le port 8090. Le certificat vient de `manage.py make_certificate`.
 Une version de l'application d'avant le chiffrement n'a droit, en clair, qu'à sa mise à
 jour ; `--old` lui laisse tout, le temps que chacun l'installe.
@@ -112,12 +113,12 @@ class Server(http.server.ThreadingHTTPServer):
             super().handle_error(request, client_address)
 
 
-def serve(address, port=PORT, old_allowed=False, certificate=None):
+def serve(certificate_name, port=PORT, old_allowed=False, certificate=None):
     tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     tls.minimum_version = ssl.TLSVersion.TLSv1_2
-    tls.load_cert_chain(certificate or ROOT / "backend/.secrets/tls" / f"{address}.pem")
+    tls.load_cert_chain(certificate or ROOT / "backend/.secrets/tls" / f"{certificate_name}.pem")
     handler = type("Handler", (Relay,), {"tls": tls, "old_allowed": old_allowed})
-    return Server((address, port), handler)
+    return Server(("", port), handler)
 
 
 if __name__ == "__main__":

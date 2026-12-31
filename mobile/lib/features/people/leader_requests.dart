@@ -7,8 +7,10 @@ import '../../core/loading.dart';
 import '../../core/theme.dart';
 import '../../core/widgets.dart';
 import '../auth/login_page.dart';
+import '../auth/member_fields.dart';
 import '../auth/session.dart';
 import '../library/work_widgets.dart';
+import '../lists/lists.dart';
 import 'portrait.dart';
 
 typedef Json = Map<String, dynamic>;
@@ -41,6 +43,17 @@ final leaderRequestsProvider =
       );
     });
 
+/// La fiche complète de la personne. Django ne la donne qu'à ceux qui peuvent
+/// répondre, et seulement tant que la demande attend.
+final _applicantProvider = FutureProvider.autoDispose.family<Json, String>(
+  (ref, id) async =>
+      await ref.watch(apiProvider).get('leader-requests/$id/') as Json,
+);
+
+/// « 29 décembre 2026 »
+String _longDay(Object? date) =>
+    writeDay(DateTime.parse(date! as String).toLocal());
+
 Future<T?> _sheet<T>(BuildContext context, Widget child) =>
     showModalBottomSheet<T>(
       context: context,
@@ -70,11 +83,38 @@ class MyRequestPanel extends ConsumerStatefulWidget {
 
 class _MyRequestPanelState extends ConsumerState<MyRequestPanel>
     with FormSending {
-  void _cancel() => submit(() async {
-    await ref.read(apiProvider).delete('me/leader-request/');
-    ref.invalidate(myRequestProvider);
-    if (mounted) showMessage(context, 'Demande annulée.');
-  });
+  Future<void> _cancel() async {
+    final sure = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        backgroundColor: AppColors.surface,
+        title: Text('Abandonner ta demande ?', style: title(21)),
+        content: Text(
+          'Les dirigeants ne la verront plus, ni ton profil. Tu pourras en '
+          'refaire une plus tard.',
+          style: body(14.5, 400, AppColors.textSoft),
+        ),
+        actions: [
+          LinkButton('Garder', () => Navigator.pop(context, false)),
+          LinkButton('Abandonner', () => Navigator.pop(context, true)),
+        ],
+      ),
+    );
+    if (sure != true || !mounted) return;
+    submit(() async {
+      await ref.read(apiProvider).delete('me/leader-request/');
+      ref.invalidate(myRequestProvider);
+      // Un dirigeant a pu répondre juste avant : on montre ce qui est vrai.
+      final last = await ref.read(myRequestProvider.future);
+      if (!mounted) return;
+      showMessage(
+        context,
+        last?['status'] == 'CANCELLED'
+            ? 'Demande abandonnée.'
+            : 'Un dirigeant a déjà répondu à ta demande.',
+      );
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -109,7 +149,8 @@ class _MyRequestPanelState extends ConsumerState<MyRequestPanel>
             const SizedBox(height: 14),
             if (waiting)
               AppButton(
-                'Annuler ma demande',
+                'Abandonner ma demande',
+                icon: 'x',
                 secondary: true,
                 busy: busy,
                 onPressed: _cancel,
@@ -162,7 +203,8 @@ class _AskSheetState extends ConsumerState<_AskSheet> with FormSending {
       const SizedBox(height: 6),
       Text(
         'Les dirigeants de ta communauté, de ta bergerie et de ton district '
-        'recevront ta demande.',
+        'recevront ta demande et verront ton profil, avec ton téléphone et ton '
+        'e-mail.',
         style: body(14, 400, AppColors.textSoft),
       ),
       const SizedBox(height: 16),
@@ -187,13 +229,28 @@ class _AskSheetState extends ConsumerState<_AskSheet> with FormSending {
   );
 }
 
-/// Sur l'accueil d'un dirigeant, seulement s'il y a des demandes.
+/// Sur l'accueil : les demandes à examiner, ou la sienne tant qu'elle attend.
 class RequestsNotice extends ConsumerWidget {
   const RequestsNotice({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final count = ref.watch(leaderRequestsProvider).value?.count ?? 0;
+    final choriste = ref.watch(
+      sessionProvider.select((s) => s.member?.canPublish == false),
+    );
+    if (choriste &&
+        ref.watch(myRequestProvider).value?['status'] == 'PENDING') {
+      return Padding(
+        padding: const EdgeInsets.only(bottom: 24),
+        child: AppButton(
+          'Ma demande de dirigeant est en attente',
+          icon: 'users',
+          secondary: true,
+          onPressed: () => openPage(context, '/profile'),
+        ),
+      );
+    }
     if (count == 0) return const SizedBox.shrink();
     return Padding(
       padding: const EdgeInsets.only(bottom: 24),
@@ -343,6 +400,8 @@ class _AnswerSheetState extends ConsumerState<_AnswerSheet> with FormSending {
   Widget build(BuildContext context) {
     final row = widget.row;
     final message = row['message'] as String;
+    final id = row['id'] as String;
+    final sheet = ref.watch(_applicantProvider(id));
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,
@@ -367,21 +426,19 @@ class _AnswerSheetState extends ConsumerState<_AnswerSheet> with FormSending {
           style: body(14, 500, AppColors.textSoft),
         ),
         const SizedBox(height: 16),
-        for (final (key, label) in const [
-          ('ministry', 'Ministère'),
-          ('community', 'Communauté'),
-          ('flock', 'Bergerie'),
-          ('district', 'District'),
-        ])
-          if (row[key] != null)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 4),
-              child: Text('$label : ${row[key]}', style: body(14.5)),
-            ),
         if (message.isNotEmpty) ...[
-          const SizedBox(height: 8),
           Text('« $message »', style: body(15, 500)),
+          const SizedBox(height: 14),
         ],
+        if (sheet.value case final sheet?)
+          _Applicant(sheet)
+        else if (sheet.hasError && !sheet.isLoading)
+          ErrorPanel(
+            '${sheet.error}',
+            onRetry: () => ref.invalidate(_applicantProvider(id)),
+          )
+        else
+          const Padding(padding: EdgeInsets.all(24), child: SoundLoader()),
         const SizedBox(height: 16),
         if (error != null) ...[
           ErrorPanel(fieldError('non_field_errors') ?? error!.message),
@@ -409,9 +466,86 @@ class _AnswerSheetState extends ConsumerState<_AnswerSheet> with FormSending {
         AppButton(
           'Valider',
           busy: busy,
-          onPressed: _accept == null ? null : _save,
+          // On répond après avoir vu qui est la personne.
+          onPressed: _accept == null || !sheet.hasValue ? null : _save,
         ),
       ],
+    );
+  }
+}
+
+/// Ce que la personne a déclaré à l'inscription. Une information absente se
+/// voit aussi : elle peut poser question.
+class _Applicant extends StatelessWidget {
+  const _Applicant(this.sheet);
+
+  final Json sheet;
+
+  static const _answers = {'REFUSED': 'refusée', 'ACCEPTED': 'acceptée'};
+
+  @override
+  Widget build(BuildContext context) {
+    final person = Member(sheet['user'] as Json);
+    final json = person.json;
+    final place = person.community;
+    final past = (sheet['past'] as List).cast<Json>();
+    return Panel(
+      child: SelectionArea(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          spacing: 10,
+          children: [
+            for (final (label, value) in [
+              ('Nom', json['nom']),
+              ('Postnom', json['postnom']),
+              ('Prénom', json['prenom']),
+              ('Sexe', json['sex'] == 'F' ? 'Femme' : 'Homme'),
+              ('Téléphone', person.phone),
+              ('E-mail confirmé', person.email),
+              (
+                'Voix',
+                person.voice == 'X'
+                    ? 'Ne sait pas encore'
+                    : voiceNames[person.voice],
+              ),
+              if (json['sex'] == 'M') ('Ministère', person.ministry ?? 'Aucun'),
+              ('Communauté', place?['name']),
+              ('Bergerie', place?['flock'] ?? 'Aucune'),
+              ('District', place?['district']),
+              ('Champ apostolique', place?['field']),
+              ('Inscription', _longDay(json['created_at'])),
+              ('Demande envoyée', _longDay(sheet['created_at'])),
+            ])
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  SizedBox(
+                    width: 128,
+                    child: Text(
+                      label,
+                      style: body(13.5, 500, AppColors.textSoft),
+                    ),
+                  ),
+                  Expanded(
+                    child: value == null || value == ''
+                        ? Text(
+                            'Non renseigné',
+                            style: body(14.5, 500, AppColors.error),
+                          )
+                        : Text('$value', style: body(14.5, 600)),
+                  ),
+                ],
+              ),
+            for (final old in past)
+              if (_answers[old['status']] case final answer?)
+                Text(
+                  'Demande $answer le ${_longDay(old['decided_at'])}'
+                  '${old['reason'] == '' ? '' : ' : ${old['reason']}'}',
+                  style: body(13.5, 600, AppColors.honey),
+                ),
+          ],
+        ),
+      ),
     );
   }
 }

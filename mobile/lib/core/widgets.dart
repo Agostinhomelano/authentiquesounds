@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'icon_paths.dart';
 import 'theme.dart';
+import 'wide.dart';
 
 class AppIcon extends StatelessWidget {
   const AppIcon(
@@ -489,8 +490,89 @@ class DateField extends StatelessWidget {
   }
 }
 
+/// Un nombre sur fond rouge : ce qui est nouveau ou attend une réponse.
+class CountPill extends StatelessWidget {
+  const CountPill(this.count, {super.key});
+
+  final int count;
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    label: count == 1 ? '1 nouveauté' : '$count nouveautés',
+    excludeSemantics: true,
+    child: Container(
+      constraints: const BoxConstraints(minWidth: 18),
+      height: 18,
+      padding: const EdgeInsets.symmetric(horizontal: 5),
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+        color: AppColors.alert,
+        borderRadius: BorderRadius.circular(9),
+      ),
+      child: Text(
+        count > 99 ? '99+' : '$count',
+        textScaler: TextScaler.noScaling,
+        style: body(11, 700, Colors.white).copyWith(height: 1),
+      ),
+    ),
+  );
+}
+
+/// La pastille au coin d'une icône. Rien à zéro.
+class Badged extends StatelessWidget {
+  const Badged(this.count, this.child, {super.key});
+
+  final int count;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => Stack(
+    clipBehavior: Clip.none,
+    children: [
+      child,
+      if (count > 0)
+        Positioned(
+          left: 13,
+          top: -6,
+          child: UnconstrainedBox(child: CountPill(count)),
+        ),
+    ],
+  );
+}
+
+/// « Nouveau », à côté d'un chant ou d'un événement pas encore ouvert.
+class NewMark extends StatelessWidget {
+  const NewMark({super.key});
+
+  @override
+  Widget build(BuildContext context) => Row(
+    mainAxisSize: MainAxisSize.min,
+    spacing: 5,
+    children: [
+      Container(
+        width: 8,
+        height: 8,
+        decoration: const BoxDecoration(
+          color: AppColors.alert,
+          shape: BoxShape.circle,
+        ),
+      ),
+      Text('Nouveau', style: body(12.5, 700)),
+    ],
+  );
+}
+
 class ChoiceButton extends StatelessWidget {
-  const ChoiceButton(this.label, this.selected, this.onTap, {super.key});
+  const ChoiceButton(
+    this.label,
+    this.selected,
+    this.onTap, {
+    super.key,
+    this.count = 0,
+  });
+
+  /// Ce qui est nouveau derrière ce choix.
+  final int count;
 
   final String label;
   final bool selected;
@@ -508,13 +590,22 @@ class ChoiceButton extends StatelessWidget {
         onTap: onTap,
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
-          child: Text(
-            label,
-            style: body(
-              13,
-              selected ? 700 : 500,
-              selected ? AppColors.ebony : AppColors.text,
-            ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            spacing: 7,
+            children: [
+              Flexible(
+                child: Text(
+                  label,
+                  style: body(
+                    13,
+                    selected ? 700 : 500,
+                    selected ? AppColors.ebony : AppColors.text,
+                  ),
+                ),
+              ),
+              if (count > 0) CountPill(count),
+            ],
           ),
         ),
       ),
@@ -728,22 +819,41 @@ class AppPage extends StatelessWidget {
     this.wood = 0,
     this.onRefresh,
     this.bottom,
+    this.broad = false,
   });
 
   final List<Widget> children;
+
+  /// Une page de chants profite d'un grand écran. Un formulaire reste étroit.
+  final bool broad;
   final double wood;
   final Future<void> Function()? onRefresh;
   final Widget? bottom;
 
   @override
   Widget build(BuildContext context) {
+    final wide = WideScreen.of(context);
+    final side = wide ? 32.0 : 20.0;
+    final limit = BoxConstraints(
+      maxWidth: !wide
+          ? 600
+          : broad
+          ? 1180
+          : 700,
+    );
     // Tout reste construit : un long formulaire garde son état en défilant.
+    // Il défile sur toute la largeur, même avec la souris sur le côté.
     final list = SingleChildScrollView(
       physics: const AlwaysScrollableScrollPhysics(),
-      padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: children,
+      padding: EdgeInsets.fromLTRB(side, 16, side, 24),
+      child: Center(
+        child: ConstrainedBox(
+          constraints: limit,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: children,
+          ),
+        ),
       ),
     );
     return Scaffold(
@@ -762,27 +872,22 @@ class AppPage extends StatelessWidget {
               ),
             ),
           SafeArea(
-            child: Center(
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 600),
-                child: Column(
-                  children: [
-                    Expanded(
-                      child: onRefresh == null
-                          ? list
-                          : RefreshIndicator(
-                              onRefresh: onRefresh!,
-                              child: list,
-                            ),
-                    ),
-                    if (bottom != null)
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(20, 8, 20, 16),
-                        child: bottom,
-                      ),
-                  ],
+            child: Column(
+              children: [
+                Expanded(
+                  child: onRefresh == null
+                      ? list
+                      : RefreshIndicator(onRefresh: onRefresh!, child: list),
                 ),
-              ),
+                if (bottom != null)
+                  Padding(
+                    padding: EdgeInsets.fromLTRB(side, 8, side, 16),
+                    child: Center(
+                      heightFactor: 1,
+                      child: ConstrainedBox(constraints: limit, child: bottom),
+                    ),
+                  ),
+              ],
             ),
           ),
         ],

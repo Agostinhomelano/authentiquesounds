@@ -56,14 +56,14 @@ Les écrans lisent toujours les chants dans la base du téléphone, jamais direc
 ## Publier une nouvelle version
 
 1. Augmenter les deux numéros de `version` dans `pubspec.yaml` (par exemple `0.3.0+3`).
-2. Dans `mobile` : `python tool/build_apk.py https://10.176.12.116:8090` (l'adresse du serveur, `--public` s'il a un certificat public).
+2. Dans `mobile` : `python tool/build_apk.py https://10.176.12.116:8090` (l'adresse du serveur, ou plusieurs séparées par une virgule s'il change de réseau ; `--public` s'il a un certificat public).
 3. Dans `backend` : `python manage.py publish_app ../mobile/build/app/outputs/apk/release --notes "Ce qui change"`.
 
 Les téléphones l'annoncent à l'ouverture de l'application, sur l'accueil et dans les paramètres. `features/update/update.dart` télécharge le fichier avec l'accord de l'usager, contrôle son empreinte, puis ouvre l'installateur d'Android. Android refuse une version signée avec une autre clé que celle déjà installée.
 
 ## Relier les téléphones au PC, chiffré
 
-1. Une fois par adresse, dans `backend` : `python manage.py make_certificate 10.176.12.116`. Les clés restent dans `.secrets`, hors de Git. Garder `authority.key` : sans elle, il faudrait réinstaller une version sur chaque téléphone.
+1. Dans `backend`, avec toutes les adresses du PC, une par réseau : `python manage.py make_certificate 10.176.12.116 192.168.1.79`. Le fichier prend le nom de la première. Les clés restent dans `.secrets`, hors de Git. Garder `authority.key` : sans elle, il faudrait réinstaller une version sur chaque téléphone.
 2. Dans `mobile` : `python tool/share.py 10.176.12.116`. Un nouveau téléphone ouvre `http://10.176.12.116:8090` pour installer l’application. Ajouter `--old` tant que des téléphones ont une version d'avant 0.7.0, qui parle encore en clair.
 
 ## Dépendances
@@ -88,3 +88,9 @@ Les polices Figtree et Gloock sont dans l'application, sous licence OFL. Elles m
 - Fiches et paroles marchent sans réseau. Un audio téléchargé aussi ; sinon il vient d'Internet.
 - Le lecteur de partitions utilise le `PdfRenderer` d'Android : il ne marche pas dans Chrome.
 - L'APK est encore signé avec la clé d'essai de ce PC. La vraie clé est à créer avant de donner l'application aux membres : en changer ensuite oblige chacun à désinstaller.
+
+## Le site
+
+`python tool/build_web.py` assemble dans `build/site` la présentation (`site/`) et l’application web sous `/app/`. `python tool/web.py` l’ouvre sur http://localhost:8080.
+
+`site/sw.js` garde le site pour l’ouvrir sans Internet. Les chants téléchargés sont dans une réserve à part, « chants », qu’une mise à jour n’efface pas.

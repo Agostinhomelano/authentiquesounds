@@ -11,11 +11,15 @@ import 'device.dart';
 import 'secure_native.dart' if (dart.library.js_interop) 'secure_web.dart';
 
 /// Adresse du serveur. Se change au lancement avec --dart-define=API_URL=https://…
+/// Plusieurs, séparées par des virgules, si le même serveur change de réseau.
 /// Dans Chrome, elle reste vide : web_dev_config.yaml relaie /api vers Django.
 const _configured = String.fromEnvironment('API_URL');
-String get apiUrl => _configured.isNotEmpty || kIsWeb
-    ? _configured
-    : 'http://10.0.2.2:8000'; // l'ordinateur, vu de l'émulateur Android
+final serverAddresses = _configured.isNotEmpty || kIsWeb
+    ? _configured.split(',')
+    : const ['http://10.0.2.2:8000']; // l'ordinateur, vu de l'émulateur Android
+
+/// Le nom du serveur dans la mémoire du téléphone, le même sur tout réseau.
+String get apiUrl => serverAddresses.first;
 
 /// Le certificat du serveur d'essai, donné à la fabrication (build_apk.py).
 const _authority = String.fromEnvironment('SERVER_CA');
@@ -140,13 +144,19 @@ class SecretStore {
 
 /// Parle à l'API et renouvelle la session quand le jeton d'accès expire.
 class ApiClient {
-  ApiClient(this._http, this._store);
+  ApiClient(this._http, this._store, {List<String>? addresses})
+    : _addresses = addresses ?? serverAddresses;
 
   static const _refreshKey = 'refresh_token';
   static const _timeout = Duration(seconds: 20);
 
   final http.Client _http;
   final SecretStore _store;
+  final List<String> _addresses;
+
+  /// L'adresse qui a répondu sur ce réseau.
+  String? _found;
+  Future<String>? _looking;
   String? _access;
   Future<bool>? _refreshing;
 
@@ -154,6 +164,39 @@ class ApiClient {
   /// par un nouveau mot de passe, un compte bloqué ou un autre téléphone. Sinon
   /// elle a expiré.
   void Function(String reason, {required bool closed})? onSessionLost;
+
+  /// L'adresse du serveur ici. S'il y en a plusieurs, toutes sont essayées
+  /// ensemble, et la première qui répond est gardée.
+  Future<String> address() async =>
+      _addresses.length == 1 ? _addresses.single : _found ?? await _look();
+
+  /// Le réseau a changé, ou le serveur ne répond plus : il faudra le chercher.
+  void forgetAddress() => _found = null;
+
+  Future<String> _look() =>
+      _looking ??= _tryAll().whenComplete(() => _looking = null);
+
+  Future<String> _tryAll() async {
+    final first = Completer<String?>();
+    unawaited(
+      Future.wait([
+        for (final address in _addresses)
+          () async {
+            try {
+              await _http
+                  .get(Uri.parse('$address/api/v1/app/latest/'))
+                  .timeout(const Duration(seconds: 8));
+              if (!first.isCompleted) first.complete(address);
+            } on Exception {
+              // Pas sur ce réseau.
+            }
+          }(),
+      ]).then((_) {
+        if (!first.isCompleted) first.complete(null);
+      }),
+    );
+    return _found = await first.future ?? (throw ApiException.offline);
+  }
 
   Future<bool> get hasSession async => await _store.read(_refreshKey) != null;
 
@@ -258,8 +301,7 @@ class ApiClient {
   /// [http.ClientException].
   Future<http.StreamedResponse> open(String url, Map<String, String> headers) =>
       _authorized(
-        (token) =>
-            _start('GET', Uri.parse('$apiUrl$url'), token, headers: headers),
+        (token) => _start('GET', url, token, headers: headers),
         (response) => response.stream.listen(null).cancel(),
       );
 
@@ -316,28 +358,35 @@ class ApiClient {
     String? token, [
     _Upload? file,
   ]) async {
-    var uri = Uri.parse('$apiUrl/api/v1/$path');
+    var place = '/api/v1/$path';
     if (query != null && query.isNotEmpty) {
-      uri = uri.replace(queryParameters: query);
+      place = '${Uri.parse(place).replace(queryParameters: query)}';
     }
-    final response = await _start(method, uri, token, json: json, file: file);
+    final response = await _start(method, place, token, json: json, file: file);
     try {
       return await http.Response.fromStream(response).timeout(_timeout);
     } on http.ClientException {
-      throw ApiException.offline;
+      throw _lost();
     } on TimeoutException {
-      throw ApiException.offline;
+      throw _lost();
     }
   }
 
+  ApiException _lost() {
+    forgetAddress();
+    return ApiException.offline;
+  }
+
+  /// `place` : le chemin, sans l'adresse du serveur.
   Future<http.StreamedResponse> _start(
     String method,
-    Uri uri,
+    String place,
     String? token, {
     Map<String, dynamic>? json,
     _Upload? file,
     Map<String, String> headers = const {},
   }) async {
+    final uri = Uri.parse('${await address()}$place');
     final http.BaseRequest request;
     if (file != null) {
       request = _FormRequest(method, uri, file.onSent)
@@ -358,9 +407,9 @@ class ApiClient {
     try {
       return await _http.send(request).timeout(wait);
     } on http.ClientException {
-      throw ApiException.offline;
+      throw _lost();
     } on TimeoutException {
-      throw ApiException.offline;
+      throw _lost();
     }
   }
 
@@ -403,7 +452,13 @@ final httpClientProvider = Provider<http.Client>((ref) {
   ref.onDispose(client.close);
   return client;
 });
-final apiProvider = Provider(
-  (ref) =>
-      ApiClient(ref.watch(httpClientProvider), ref.watch(secretStoreProvider)),
-);
+final apiProvider = Provider((ref) {
+  final api = ApiClient(
+    ref.watch(httpClientProvider),
+    ref.watch(secretStoreProvider),
+  );
+  if (serverAddresses.length > 1) {
+    ref.listen(networkProvider, (_, _) => api.forgetAddress());
+  }
+  return api;
+});

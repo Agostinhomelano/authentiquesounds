@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../app.dart';
 import '../../core/theme.dart';
+import '../../core/wide.dart';
 import '../../core/widgets.dart';
 import '../auth/session.dart';
 import '../library/covers.dart';
@@ -21,7 +22,8 @@ class DownloadsPage extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final member = ref.watch(sessionProvider).member;
     return AppPage(
-      bottom: ref.watch(playerProvider) == null ? null : const MiniPlayer(),
+      broad: true,
+      bottom: MiniPlayer.under(context, ref),
       children: [
         Row(
           children: [
@@ -101,21 +103,25 @@ class DownloadsPage extends ConsumerWidget {
       if (current.isNotEmpty) ...[
         Text('En cours', style: body(18, 700)),
         const SizedBox(height: 6),
-        for (final (work, items) in current)
-          _SongLine(work, items, queue.blocked, key: ValueKey(work)),
+        Columns([
+          for (final (work, items) in current)
+            _SongLine(work, items, queue.blocked, key: ValueKey(work)),
+        ]),
         const SizedBox(height: 18),
       ],
       if (ready.isNotEmpty) ...[
         Text('Disponibles', style: body(18, 700)),
         const SizedBox(height: 6),
-        for (final (work, items) in ready)
-          _SongLine(
-            work,
-            items,
-            queue.blocked,
-            among: [for (final (id, _) in ready) id],
-            key: ValueKey(work),
-          ),
+        Columns([
+          for (final (work, items) in ready)
+            _SongLine(
+              work,
+              items,
+              queue.blocked,
+              among: [for (final (id, _) in ready) id],
+              key: ValueKey(work),
+            ),
+        ]),
         const SizedBox(height: 18),
       ],
       if (works.isNotEmpty)

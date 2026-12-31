@@ -24,6 +24,12 @@ def test_full_signup(api, signup):
     assert me["email_verified"] and me["community"]["district"] == "Mont Ngafula"
 
 
+def test_signup_keeps_the_voice(api, signup):
+    assert api.post(REGISTER, signup(voice="Z")).status_code == 400
+    assert api.post(REGISTER, signup(voice="S")).status_code == 202
+    assert User.objects.get().voice == "S"
+
+
 def test_code_is_not_stored_in_clear(api, signup):
     api.post(REGISTER, signup())
     assert last_code() not in str(EmailCode.objects.values().get())

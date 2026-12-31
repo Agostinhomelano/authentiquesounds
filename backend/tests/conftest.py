@@ -17,6 +17,11 @@ PASSWORD = "Violon-et-basse-42"
 def fast_and_isolated(settings, tmp_path):
     settings.PASSWORD_HASHERS = ["django.contrib.auth.hashers.MD5PasswordHasher"]
     settings.MEDIA_ROOT = str(tmp_path)
+    # Jamais les vrais fichiers en ligne, même si le .env de ce PC les connaît.
+    settings.STORAGES = {
+        **settings.STORAGES,
+        "default": {"BACKEND": "media.storages.LocalStorage"},
+    }
     cache.clear()  # compteurs de limitation
 
 

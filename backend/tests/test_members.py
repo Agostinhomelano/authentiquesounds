@@ -26,6 +26,14 @@ def test_switching_to_female_clears_ministry(make_user, as_user, signup):
     assert client.patch(ME, {"ministry": signup.ministry}).status_code == 400
 
 
+def test_member_chooses_own_voice(make_user, as_user):
+    user = make_user("a@exemple.cd")
+    client = as_user(user)
+    assert client.get(ME).data["voice"] == ""
+    assert client.patch(ME, {"voice": "T"}).data["voice"] == "T"
+    assert client.patch(ME, {"voice": "FULL"}).status_code == 400
+
+
 @pytest.mark.parametrize("role", ["CHORISTE", "DIRIGEANT"])
 def test_only_admin_manages_members(make_user, as_user, api, role):
     actor, target = make_user("a@exemple.cd", role=role), make_user("b@exemple.cd")

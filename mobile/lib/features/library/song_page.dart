@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../app.dart';
 import '../../core/loading.dart';
 import '../../core/theme.dart';
+import '../../core/wide.dart';
 import '../../core/widgets.dart';
 import '../admin/reports_page.dart';
 import '../auth/session.dart';
@@ -53,7 +54,8 @@ class _SongPageState extends ConsumerState<SongPage> {
     final work = song.value;
     return AppPage(
       wood: 330,
-      bottom: ref.watch(playerProvider) == null ? null : const MiniPlayer(),
+      broad: true,
+      bottom: MiniPlayer.under(context, ref),
       onRefresh: () => refreshSongs(context, ref),
       children: [
         Row(
@@ -90,6 +92,7 @@ class _SongPageState extends ConsumerState<SongPage> {
   }
 
   List<Widget> _content(BuildContext context, WorkDetail work) {
+    final roomy = WideScreen.roomy(context);
     // Sans choix, la version qu'on entend.
     final heard = ref.watch(
       playerProvider.select(
@@ -107,28 +110,27 @@ class _SongPageState extends ConsumerState<SongPage> {
     final lyrics = words.lyrics;
     final copy = copies?.of(words.id);
     final onlyLyrics = version.resources.every((r) => r.kind == 'LYRICS');
-    return [
-      Row(
-        children: [
-          _Picture(work),
-          const SizedBox(width: 16),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              spacing: 8,
-              children: [
-                if (work.category != null) Pill(work.category!),
-                Semantics(
-                  header: true,
-                  child: Text(work.title, style: title(27)),
-                ),
-                Text(work.byline, style: body(14.5, 500, AppColors.textOnWood)),
-              ],
-            ),
+    final heading = Row(
+      children: [
+        _Picture(work, size: roomy ? 176 : 128),
+        SizedBox(width: roomy ? 24 : 16),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            spacing: 8,
+            children: [
+              if (work.category != null) Pill(work.category!),
+              Semantics(
+                header: true,
+                child: Text(work.title, style: title(roomy ? 38 : 27)),
+              ),
+              Text(work.byline, style: body(14.5, 500, AppColors.textOnWood)),
+            ],
           ),
-        ],
-      ),
-      const SizedBox(height: 24),
+        ),
+      ],
+    );
+    final actions = [
       if (version.downloadable.isNotEmpty) ...[
         SongDownloadButton(work, version),
         const SizedBox(height: 10),
@@ -159,7 +161,8 @@ class _SongPageState extends ConsumerState<SongPage> {
               openPage(context, '/song/${work.id}/add?version=new'),
         ),
       ],
-      const SizedBox(height: 24),
+    ];
+    final resources = [
       if (work.versions.length > 1) ...[
         Row(
           children: [
@@ -210,6 +213,8 @@ class _SongPageState extends ConsumerState<SongPage> {
           ),
         const SizedBox(height: 24),
       ],
+    ];
+    final about = [
       if (work.description.isNotEmpty) ...[
         Text(work.description, style: body(15, 400, AppColors.textSoft)),
         const SizedBox(height: 24),
@@ -225,19 +230,49 @@ class _SongPageState extends ConsumerState<SongPage> {
         ),
       ],
     ];
+    if (!roomy) {
+      return [
+        heading,
+        const SizedBox(height: 24),
+        ...actions,
+        const SizedBox(height: 24),
+        ...resources,
+        ...about,
+      ];
+    }
+    Widget column(List<Widget> children) => Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: children,
+    );
+    return [
+      heading,
+      const SizedBox(height: 32),
+      Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        spacing: 40,
+        children: [
+          Expanded(child: column(resources)),
+          SizedBox(
+            width: 320,
+            child: column([...actions, const SizedBox(height: 24), ...about]),
+          ),
+        ],
+      ),
+    ];
   }
 }
 
 /// L'image, que les dirigeants et l'administrateur peuvent changer. Django
 /// vérifie que le chant est bien le leur.
 class _Picture extends ConsumerWidget {
-  const _Picture(this.work);
+  const _Picture(this.work, {required this.size});
 
   final Work work;
+  final double size;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final cover = SongCover(work, size: 128, radius: 18);
+    final cover = SongCover(work, size: size, radius: 18);
     if (!(ref.watch(sessionProvider).member?.canPublish ?? false)) return cover;
     return Stack(
       children: [

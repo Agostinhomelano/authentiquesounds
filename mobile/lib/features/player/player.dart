@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -10,6 +11,9 @@ import '../downloads/downloads.dart';
 import '../library/models.dart';
 import '../library/repository.dart';
 import 'sound.dart';
+
+/// Ce qui se joue à la fin d'un chant. Après le dernier, on repart du premier.
+enum PlayOrder { normal, repeat, shuffle }
 
 /// Ce qui est dans le lecteur : un chant, une version et une voix.
 class Playback {
@@ -97,10 +101,55 @@ class PlayerController extends Notifier<Playback?> {
   /// Ceux que la personne a choisis pour la suite : ils passent avant la liste.
   final _picked = <String>{};
 
+  PlayOrder _order = PlayOrder.normal;
+  PlayOrder get order => _order;
+
+  /// La file telle qu'elle était avant d'être mélangée.
+  List<String> _plain = const [];
+
+  void setOrder(PlayOrder order) {
+    final now = state;
+    if (order == _order || now == null) return;
+    final mixed = _order == PlayOrder.shuffle;
+    _order = order;
+    if (order == PlayOrder.shuffle) {
+      _mix(now.work.id, upcoming.where(_picked.contains).toList());
+    } else if (mixed) {
+      _unmix(now.work.id);
+    }
+    state = now.copy();
+    _keepSong();
+  }
+
+  /// Mélange la file. Les chants choisis par la personne passent d'abord.
+  void _mix(String current, List<String> chosen) {
+    _plain = _queue;
+    final others = [
+      for (final id in _queue)
+        if (id != current && !chosen.contains(id)) id,
+    ]..shuffle(_chance);
+    _queue = [current, ...chosen, ...others];
+  }
+
+  /// Remet l'ordre d'avant, avec les ajouts et les retraits faits entre-temps.
+  void _unmix(String current) {
+    final chosen = upcoming.where(_picked.contains).toList();
+    final left = _queue.toSet()..removeAll(chosen);
+    final queue = [..._plain.where(left.remove), ...left];
+    queue.insertAll(queue.indexOf(current) + 1, chosen);
+    _queue = queue;
+    _plain = const [];
+  }
+
+  static final _chance = Random();
+
   int get _place => _queue.indexOf(state?.work.id ?? '');
 
-  /// Ce qui se jouera après le chant en cours.
-  List<String> get upcoming => _place < 0 ? [] : _queue.sublist(_place + 1);
+  /// Ce qui se jouera après le chant en cours. La file tourne en rond.
+  List<String> get upcoming {
+    final place = _place;
+    return place < 0 ? [] : [..._queue.skip(place + 1), ..._queue.take(place)];
+  }
 
   /// Met un chant juste après celui-ci, ou après ceux déjà choisis.
   void enqueue(String work, {required bool first}) {
@@ -132,12 +181,12 @@ class PlayerController extends Notifier<Playback?> {
   /// Joue tout de suite un chant de la suite.
   Future<void> jumpTo(String work) async {
     final place = _queue.indexOf(work);
-    if (place >= 0) await _go(_queue.sublist(place));
+    if (place >= 0) await _go([..._queue.skip(place), ..._queue.take(place)]);
   }
 
   void _setNext(List<String> next) {
     if (_place < 0) return;
-    _queue = [..._queue.take(_place + 1), ...next];
+    _queue = [_queue[_place], ...next];
     _picked.retainAll(next);
     state = state?.copy();
     _keepSong();
@@ -169,6 +218,8 @@ class PlayerController extends Notifier<Playback?> {
     if (found == null) return;
     _queue = kept.queue.contains(work.id) ? kept.queue : [work.id];
     _picked.addAll(kept.picked);
+    _order = kept.order;
+    _plain = kept.plain;
     _heard.add(work.id);
     _resume = same ? kept.at : Duration.zero;
     state = Playback(
@@ -184,7 +235,15 @@ class PlayerController extends Notifier<Playback?> {
     final now = state;
     if (now == null) return;
     unawaited(
-      _memory?.keepSong(now.work.id, now.audio.id, _queue, [..._picked]),
+      _memory?.keepSong((
+        work: now.work.id,
+        audio: now.audio.id,
+        at: Duration.zero,
+        queue: _queue,
+        picked: [..._picked],
+        order: _order,
+        plain: _plain,
+      )),
     );
     _keepPlace();
   }
@@ -198,23 +257,23 @@ class PlayerController extends Notifier<Playback?> {
     );
   }
 
-  bool get hasNext => _place >= 0 && _place < _queue.length - 1;
-  bool get hasPrevious => _place > 0;
+  bool get hasNext => _place >= 0 && _queue.length > 1;
 
   Future<void> next() async {
-    if (hasNext) await _go(_queue.sublist(_place + 1));
+    if (hasNext) await _go(upcoming);
   }
 
   /// Revient au début du chant, ou au chant d'avant si on vient de commencer.
   Future<void> previous() async {
-    if (hasPrevious && at < const Duration(seconds: 3)) {
-      await _go(_queue.sublist(0, _place).reversed);
+    if (hasNext && at < const Duration(seconds: 3)) {
+      await _go(upcoming.reversed);
     } else {
       await seek(Duration.zero);
     }
   }
 
   /// Joue le premier de ces chants qui peut s'écouter.
+  /// `alone` : c'est l'enchaînement qui le demande, pas la personne.
   Future<void> _go(Iterable<String> songs, {bool alone = false}) async {
     final (load, voice) = (_load, state?.audio.voice);
     final offline = ref.read(networkProvider).value == Network.none;
@@ -240,6 +299,13 @@ class PlayerController extends Notifier<Playback?> {
       _heard.add(missing.work.id);
       await _start(missing, Duration.zero, play: true);
     }
+    // Aucun autre chant ne peut s'écouter : celui-ci recommence.
+    if (missing == null && alone) await _again();
+  }
+
+  /// Rejoue le même chant, sans le charger une deuxième fois.
+  Future<void> _again() async {
+    if (state?.finished ?? false) await toggle();
   }
 
   /// La même voix si elle existe, sinon le chœur complet, sinon la première.
@@ -301,8 +367,11 @@ class PlayerController extends Notifier<Playback?> {
       finished: sound.finished,
     );
     if (sound.playing != now.playing || ended) _keepPlace();
-    if (ended && hasNext) {
-      unawaited(_go(_queue.sublist(_place + 1), alone: true));
+    if (!ended) return;
+    if (_order == PlayOrder.repeat) {
+      unawaited(_again());
+    } else if (hasNext) {
+      unawaited(_go(upcoming, alone: true));
     }
   }
 
@@ -342,6 +411,7 @@ class PlayerController extends Notifier<Playback?> {
       _queue = [..._queue.where((id) => !chosen.contains(id))];
       _queue.insertAll(_queue.indexOf(work.id) + 1, chosen);
     }
+    if (_order == PlayOrder.shuffle) _mix(work.id, chosen);
     _heard
       ..clear()
       ..add(work.id);
@@ -389,8 +459,10 @@ class PlayerController extends Notifier<Playback?> {
       _kept = !online && await _loadKept(next.audio, position, load);
       if (load != _load) return;
       if (!_kept) {
+        final server = await ref.read(apiProvider).address();
+        if (load != _load) return;
         await _sound.load(
-          Uri.base.resolve('$apiUrl${next.audio.url}'),
+          Uri.base.resolve('$server${next.audio.url}'),
           position,
         );
         if (load != _load) return;
@@ -525,6 +597,8 @@ typedef KeptSong = ({
   Duration at,
   List<String> queue,
   List<String> picked,
+  PlayOrder order,
+  List<String> plain,
 });
 
 /// Le dernier chant du lecteur, sa position et sa suite, sur cet appareil.
@@ -549,24 +623,24 @@ class PlayerMemory {
         ),
         queue: (json['queue'] as List).cast<String>(),
         picked: (json['picked'] as List).cast<String>(),
+        order: PlayOrder.values.asNameMap()[json['order']] ?? PlayOrder.normal,
+        plain: (json['plain'] as List? ?? const []).cast<String>(),
       );
     } on Object {
       return null; // Une mémoire illisible ne bloque pas l'ouverture.
     }
   }
 
-  Future<void> keepSong(
-    String work,
-    String audio,
-    List<String> queue,
-    List<String> picked,
-  ) => _keep(
+  /// La position se garde à part, avec [keepPlace].
+  Future<void> keepSong(KeptSong song) => _keep(
     'player',
     jsonEncode({
-      'work': work,
-      'audio': audio,
-      'queue': queue,
-      'picked': picked,
+      'work': song.work,
+      'audio': song.audio,
+      'queue': song.queue,
+      'picked': song.picked,
+      'order': song.order.name,
+      'plain': song.plain,
     }),
   );
 

@@ -25,7 +25,10 @@ class UserForm(forms.ModelForm):
 
     class Meta:
         model = User
-        fields = ["nom", "postnom", "prenom", "sex", "phone", "community", "ministry", "is_active"]
+        fields = [
+            "nom", "postnom", "prenom", "sex", "voice", "phone", "community", "ministry",
+            "is_active",
+        ]  # fmt: skip
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -53,8 +56,9 @@ class UserAdmin(admin.ModelAdmin):
     autocomplete_fields = ["community"]
     readonly_fields = ["email", "email_verified_at", "created_at"]
     fields = [
-        "email", "email_verified_at", "nom", "postnom", "prenom", "sex", "phone",
-        "community", "ministry", "new_role", "new_level", "role_reason", "is_active", "created_at",
+        "email", "email_verified_at", "nom", "postnom", "prenom", "sex", "voice",
+        "phone", "community", "ministry", "new_role", "new_level", "role_reason", "is_active",
+        "created_at",
     ]  # fmt: skip
 
     def has_add_permission(self, request):
